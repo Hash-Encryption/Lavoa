@@ -314,13 +314,47 @@ function IndexContent() {
                           />
                         ) : (
                           <div
-                            className="h-full w-full grid place-items-center backdrop-blur-xl"
+                            className="relative h-full w-full flex flex-col items-center justify-center p-2 text-center select-none overflow-hidden"
                             style={{
                               background:
-                                "linear-gradient(135deg, color-mix(in oklab, var(--charcoal) 70%, transparent), color-mix(in oklab, var(--onyx) 90%, transparent))",
+                                "radial-gradient(circle at 50% 35%, color-mix(in oklab, var(--gold) 18%, transparent), transparent 70%), linear-gradient(145deg, color-mix(in oklab, var(--charcoal) 85%, transparent), color-mix(in oklab, var(--onyx) 98%, transparent))",
                             }}
                           >
-                            <Coffee className="h-7 w-7 text-gold/50" />
+                            <div className="pointer-events-none absolute inset-1.5 rounded-lg border border-gold/25" />
+                            <span className="font-display italic text-[8px] tracking-[0.22em] uppercase text-gold/70 mb-1">
+                              LAVOA
+                            </span>
+                            {activeCat.id === "shisha" ? (
+                              <svg
+                                viewBox="0 0 24 24"
+                                fill="none"
+                                stroke="currentColor"
+                                strokeWidth="1.5"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                className="h-6 w-6 text-gold/85 mb-1 shrink-0"
+                                aria-hidden="true"
+                              >
+                                <path d="M10 3h4l-1 3h-2l-1-3z" />
+                                <path d="M12 6v4" />
+                                <path d="M9.5 10h5" />
+                                <path d="M12 10c-2.5 2-4 4.2-4 6.5A4 4 0 0 0 12 20.5a4 4 0 0 0 4-4c0-2.3-1.5-4.5-4-6.5z" />
+                                <path d="M8.5 20.5h7" />
+                                <path d="M14.5 13.5c2 0 3.5 1 3.5 2.5s-1 2.5 1.5 3.5" />
+                              </svg>
+                            ) : (
+                              <div className="flex items-center gap-1.5 mb-1">
+                                <span className="h-px w-3 bg-gold/50" />
+                                <span className="h-1 w-1 rotate-45 bg-gold/80" />
+                                <span className="h-px w-3 bg-gold/50" />
+                              </div>
+                            )}
+                            <span
+                              className="text-[11px] sm:text-xs font-bold leading-snug line-clamp-2 px-1"
+                              style={{ color: "var(--champagne)" }}
+                            >
+                              {name}
+                            </span>
                           </div>
                         )}
                         <div className="pointer-events-none absolute inset-0 ring-1 ring-inset ring-white/5 rounded-xl" />
