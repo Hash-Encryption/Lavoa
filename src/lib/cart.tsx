@@ -1,146 +1,62 @@
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useState,
-  type ReactNode,
-} from "react";
-import {
-  clearStoredSession,
-  fetchFoodusSession,
-  FoodusApiError,
-  generateIdempotencyKey,
-  loadStoredSession,
-  saveStoredSession,
-  submitFoodusOrder,
-  type FoodusOrderItemInput,
-  type FoodusProduct,
-  type FoodusSessionResponse,
-  type FoodusTable,
-  type StoredTableSession,
-} from "@/lib/foodus";
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 
 export type CartItem = {
   id: string;
-  productId: string;
   name: string;
   nameEn: string;
-  priceHalalas: number;
-  imageUrl?: string | null;
-  modifierOptionIds?: string[];
+  price: number;
+  imageUrl?: string;
   qty: number;
 };
 
-export type SessionNotice = "confirmed" | "expired" | null;
+export type OrderType = "dine-in" | "takeaway";
 
 type CartContextType = {
   items: CartItem[];
   itemCount: number;
-  totalHalalas: number;
+  totalPrice: number;
   isOpen: boolean;
+  orderType: OrderType;
   tableNumber: string;
   notes: string;
-  tables: FoodusTable[];
-  session: StoredTableSession | null;
-  liveSession: FoodusSessionResponse | null;
-  sessionLoading: boolean;
-  submitting: boolean;
-  submitError: string | null;
-  sessionNotice: SessionNotice;
-  confirmedTableNumber: string | null;
   setIsOpen: (open: boolean) => void;
+  setOrderType: (type: OrderType) => void;
   setTableNumber: (table: string) => void;
   setNotes: (notes: string) => void;
-  setTables: (tables: FoodusTable[]) => void;
-  clearSubmitError: () => void;
-  dismissNotice: () => void;
-  addItem: (product: FoodusProduct, modifierOptionIds?: string[]) => void;
+  addItem: (item: { name: string; nameEn: string; price: number; imageUrl?: string }, categoryId?: string) => void;
   removeItem: (id: string) => void;
   increment: (id: string) => void;
   decrement: (id: string) => void;
   clearCart: () => void;
-  getItemQty: (productId: string) => number;
-  refreshSession: (tokenOverride?: string) => Promise<void>;
-  submitOrder: (selectedTable?: string) => Promise<boolean>;
+  getItemQty: (id: string) => number;
+  getItemId: (nameEn: string, name: string, categoryId?: string) => string;
 };
 
 const CartContext = createContext<CartContextType | null>(null);
 
-const STORAGE_KEY = "lavoa_cart_v2";
+const STORAGE_KEY = "lavoa_cart_v1";
 
-function makeCartItemId(productId: string, modifierOptionIds?: string[]): string {
-  if (!modifierOptionIds || modifierOptionIds.length === 0) return productId;
-  return `${productId}::${[...modifierOptionIds].sort().join(",")}`;
+export const WHATSAPP_NUMBER = "966548111980";
+
+export function getItemId(nameEn: string, name: string, categoryId = ""): string {
+  const base = nameEn || name;
+  return `${categoryId}_${base.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
 }
 
 export function CartProvider({ children }: { children: ReactNode }) {
   const [items, setItems] = useState<CartItem[]>([]);
   const [isOpen, setIsOpen] = useState(false);
+  const [orderType, setOrderType] = useState<OrderType>("dine-in");
   const [tableNumber, setTableNumber] = useState("");
   const [notes, setNotes] = useState("");
-  const [tables, setTables] = useState<FoodusTable[]>([]);
-  const [session, setSession] = useState<StoredTableSession | null>(null);
-  const [liveSession, setLiveSession] = useState<FoodusSessionResponse | null>(null);
-  const [sessionLoading, setSessionLoading] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const [submitError, setSubmitError] = useState<string | null>(null);
-  const [sessionNotice, setSessionNotice] = useState<SessionNotice>(null);
-  const [confirmedTableNumber, setConfirmedTableNumber] = useState<string | null>(null);
   const [isLoaded, setIsLoaded] = useState(false);
 
-  const handleSessionExpired = useCallback(() => {
-    clearStoredSession();
-    setSession(null);
-    setLiveSession(null);
-    setTableNumber("");
-    setConfirmedTableNumber(null);
-    setSessionNotice("expired");
-  }, []);
-
-  const refreshSession = useCallback(
-    async (tokenOverride?: string) => {
-      const token = tokenOverride ?? session?.sessionToken;
-      if (!token) {
-        setLiveSession(null);
-        return;
-      }
-      setSessionLoading(true);
-      try {
-        const data = await fetchFoodusSession(token);
-        setLiveSession(data);
-        if (data.tableNumber) {
-          setTableNumber(data.tableNumber);
-        }
-      } catch (err) {
-        if (
-          err instanceof FoodusApiError &&
-          (err.status === 410 || err.code === "SESSION_CLOSED_OR_EXPIRED")
-        ) {
-          handleSessionExpired();
-        }
-      } finally {
-        setSessionLoading(false);
-      }
-    },
-    [session?.sessionToken, handleSessionExpired]
-  );
-
-  // Load cart and stored FoodUs session from localStorage on mount
+  // Load cart from localStorage on mount
   useEffect(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved) {
-        const parsed = JSON.parse(saved) as CartItem[];
-        if (Array.isArray(parsed)) {
-          setItems(parsed);
-        }
-      }
-      const storedSession = loadStoredSession();
-      if (storedSession) {
-        setSession(storedSession);
-        setTableNumber(storedSession.tableNumber);
+        setItems(JSON.parse(saved));
       }
     } catch {
       // Ignore JSON parse errors
@@ -159,15 +75,8 @@ export function CartProvider({ children }: { children: ReactNode }) {
     }
   }, [items, isLoaded]);
 
-  // Fetch /session whenever the guest opens طلباتك and has a stored sessionToken
-  useEffect(() => {
-    if (isOpen && session?.sessionToken) {
-      void refreshSession(session.sessionToken);
-    }
-  }, [isOpen, session?.sessionToken, refreshSession]);
-
-  const addItem = useCallback((product: FoodusProduct, modifierOptionIds?: string[]) => {
-    const id = makeCartItemId(product.id, modifierOptionIds);
+  const addItem = (item: { name: string; nameEn: string; price: number; imageUrl?: string }, categoryId = "") => {
+    const id = getItemId(item.nameEn, item.name, categoryId);
     setItems((prev) => {
       const existing = prev.find((i) => i.id === id);
       if (existing) {
@@ -177,27 +86,25 @@ export function CartProvider({ children }: { children: ReactNode }) {
         ...prev,
         {
           id,
-          productId: product.id,
-          name: product.nameAr,
-          nameEn: product.nameEn,
-          priceHalalas: product.base_price_halalas,
-          imageUrl: product.imageUrl,
-          modifierOptionIds: modifierOptionIds?.length ? modifierOptionIds : undefined,
+          name: item.name,
+          nameEn: item.nameEn,
+          price: item.price,
+          imageUrl: item.imageUrl,
           qty: 1,
         },
       ];
     });
-  }, []);
+  };
 
-  const removeItem = useCallback((id: string) => {
+  const removeItem = (id: string) => {
     setItems((prev) => prev.filter((i) => i.id !== id));
-  }, []);
+  };
 
-  const increment = useCallback((id: string) => {
+  const increment = (id: string) => {
     setItems((prev) => prev.map((i) => (i.id === id ? { ...i, qty: i.qty + 1 } : i)));
-  }, []);
+  };
 
-  const decrement = useCallback((id: string) => {
+  const decrement = (id: string) => {
     setItems((prev) =>
       prev.flatMap((i) => {
         if (i.id !== id) return [i];
@@ -205,102 +112,24 @@ export function CartProvider({ children }: { children: ReactNode }) {
         return [];
       })
     );
-  }, []);
+  };
 
-  const clearCart = useCallback(() => {
+  const clearCart = () => {
     setItems([]);
-  }, []);
+  };
 
-  const getItemQty = useCallback(
-    (productId: string) => {
-      let total = 0;
-      for (const item of items) {
-        if (item.productId === productId) total += item.qty;
-      }
-      return total;
-    },
-    [items]
-  );
+  const getItemQty = (id: string) => {
+    return items.find((i) => i.id === id)?.qty ?? 0;
+  };
 
-  const clearSubmitError = useCallback(() => setSubmitError(null), []);
-  const dismissNotice = useCallback(() => {
-    setSessionNotice(null);
-    setConfirmedTableNumber(null);
-  }, []);
-
-  const submitOrder = useCallback(
-    async (selectedTable?: string): Promise<boolean> => {
-      if (items.length === 0 || submitting) return false;
-
-      const resolvedTable = (session?.tableNumber || selectedTable || tableNumber).trim();
-      if (!resolvedTable) {
-        return false;
-      }
-
-      setSubmitting(true);
-      setSubmitError(null);
-
-      const trimmedNotes = notes.trim();
-      const orderItems: FoodusOrderItemInput[] = items.map((item, idx) => ({
-        productId: item.productId,
-        quantity: item.qty,
-        ...(item.modifierOptionIds?.length ? { modifierOptionIds: item.modifierOptionIds } : {}),
-        ...(idx === 0 && trimmedNotes ? { notes: trimmedNotes } : {}),
-      }));
-
-      try {
-        const res = await submitFoodusOrder({
-          tableNumber: resolvedTable,
-          items: orderItems,
-          ...(session?.sessionToken ? { sessionToken: session.sessionToken } : {}),
-          idempotencyKey: generateIdempotencyKey(),
-        });
-
-        const nextSession: StoredTableSession = {
-          sessionToken: res.sessionToken || session?.sessionToken || "",
-          tableNumber: res.tableNumber || resolvedTable,
-          expiresAt: res.expiresAt,
-        };
-
-        if (nextSession.sessionToken) {
-          saveStoredSession(nextSession);
-          setSession(nextSession);
-        }
-        setTableNumber(nextSession.tableNumber);
-        setConfirmedTableNumber(nextSession.tableNumber);
-        setSessionNotice("confirmed");
-        setItems([]);
-        setNotes("");
-
-        if (nextSession.sessionToken) {
-          await refreshSession(nextSession.sessionToken);
-        }
-        return true;
-      } catch (err) {
-        if (
-          err instanceof FoodusApiError &&
-          (err.status === 410 || err.code === "SESSION_CLOSED_OR_EXPIRED")
-        ) {
-          handleSessionExpired();
-          return false;
-        }
-        setSubmitError(err instanceof Error ? err.message : "Failed to submit order");
-        return false;
-      } finally {
-        setSubmitting(false);
-      }
-    },
-    [items, submitting, session, tableNumber, notes, refreshSession, handleSessionExpired]
-  );
-
-  const { itemCount, totalHalalas } = useMemo(() => {
+  const { itemCount, totalPrice } = useMemo(() => {
     let count = 0;
     let total = 0;
     for (const item of items) {
       count += item.qty;
-      total += item.qty * item.priceHalalas;
+      total += item.qty * item.price;
     }
-    return { itemCount: count, totalHalalas: total };
+    return { itemCount: count, totalPrice: total };
   }, [items]);
 
   return (
@@ -308,32 +137,22 @@ export function CartProvider({ children }: { children: ReactNode }) {
       value={{
         items,
         itemCount,
-        totalHalalas,
+        totalPrice,
         isOpen,
+        orderType,
         tableNumber,
         notes,
-        tables,
-        session,
-        liveSession,
-        sessionLoading,
-        submitting,
-        submitError,
-        sessionNotice,
-        confirmedTableNumber,
         setIsOpen,
+        setOrderType,
         setTableNumber,
         setNotes,
-        setTables,
-        clearSubmitError,
-        dismissNotice,
         addItem,
         removeItem,
         increment,
         decrement,
         clearCart,
         getItemQty,
-        refreshSession,
-        submitOrder,
+        getItemId,
       }}
     >
       {children}
@@ -343,6 +162,8 @@ export function CartProvider({ children }: { children: ReactNode }) {
 
 export function useCart() {
   const ctx = useContext(CartContext);
-  if (!ctx) throw new Error("useCart must be used within CartProvider");
+  if (!ctx) {
+    throw new Error("useCart must be used within CartProvider");
+  }
   return ctx;
 }
