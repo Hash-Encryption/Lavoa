@@ -22,6 +22,8 @@ type Props = {
   lang: "ar" | "en";
 };
 
+const WHATSAPP_NUMBER = "966548111980";
+
 function translateStatus(status: string | undefined, isAr: boolean): string {
   switch ((status || "pending").toLowerCase()) {
     case "confirmed":
@@ -136,13 +138,45 @@ export function CartDrawer({ lang }: Props) {
     if (items.length === 0 || submitting) return;
     clearSubmitError();
 
-    if (!session?.sessionToken && !tableNumber.trim()) {
+    const resolvedTable = (session?.tableNumber || tableNumber).trim();
+    if (!resolvedTable) {
       setTablePromptError(true);
       return;
     }
 
     setTablePromptError(false);
-    await submitOrder(tableNumber);
+
+    // Build WhatsApp fallback message before submitOrder clears the cart
+    const brandTitle = isAr ? "👑 *طلب جديد من لاڤوا لاونج | LAVOA*" : "👑 *New Order from LAVOA LOUNGE*";
+    const divider = "━━━━━━━━━━━━━━━━━━━━";
+    const typeText = isAr
+      ? `📍 نوع الطلب: جلسة داخل اللاونج (طاولة: ${resolvedTable})`
+      : `📍 Order Type: Dine-in (Table: ${resolvedTable})`;
+    const itemsHeader = isAr ? "📋 *تفاصيل الأصناف:*" : "📋 *Order Items:*";
+    const itemsList = items
+      .map((item) => {
+        const title = isAr ? item.name : item.nameEn;
+        const linePrice = formatHalalas(item.priceHalalas * item.qty);
+        return `• ${item.qty}× ${title} — ${linePrice} ر.س`;
+      })
+      .join("\n");
+    const totalText = isAr
+      ? `💵 *المجموع الإجمالي: ${formatHalalas(totalHalalas)} ر.س*`
+      : `💵 *Total Amount: S.R ${formatHalalas(totalHalalas)}*`;
+    const notesText = notes.trim()
+      ? isAr
+        ? `\n📝 ملاحظات: ${notes.trim()}`
+        : `\n📝 Special Requests: ${notes.trim()}`
+      : "";
+    const message = `${brandTitle}\n${divider}\n${typeText}\n${divider}\n${itemsHeader}\n${itemsList}\n${divider}\n${totalText}${notesText}\n${divider}\n${
+      isAr ? "شكراً لكم، بانتظار تأكيد الطلب ✨" : "Thank you, awaiting your confirmation ✨"
+    }`;
+    const waUrl = `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(message)}`;
+
+    // Open synchronously in user gesture so mobile/Safari doesn't block the popup
+    window.open(waUrl, "_blank", "noopener,noreferrer");
+
+    await submitOrder(resolvedTable);
   };
 
   const handleCallWaiter = async () => {
