@@ -13,6 +13,8 @@ import {
   Loader2,
   WifiOff,
   RefreshCw,
+  BellRing,
+  X,
 } from "lucide-react";
 import heroImg from "@/assets/hero-lounge.jpg";
 import {
@@ -22,7 +24,7 @@ import {
   type FoodusCategory,
   type FoodusProduct,
 } from "@/lib/foodus";
-import { CartProvider, useCart } from "@/lib/cart";
+import { CartProvider, MAX_WAITER_CALLS, useCart } from "@/lib/cart";
 import { CartDrawer } from "@/components/CartDrawer";
 
 export const Route = createFileRoute("/")({
@@ -94,29 +96,78 @@ function IndexContent() {
   const t = T[lang];
   const isAr = lang === "ar";
 
-  const { itemCount, totalHalalas, isOpen, setIsOpen, addItem, decrement, getItemQty, setTables } =
-    useCart();
+  const {
+    itemCount,
+    totalHalalas,
+    isOpen,
+    setIsOpen,
+    addItem,
+    decrement,
+    getItemQty,
+    setTables,
+    syncMenuProducts,
+    tables,
+    session,
+    tableNumber,
+    setTableNumber,
+    callingWaiter,
+    waiterCallCount,
+    waiterStatus,
+    waiterTableNumber,
+    waiterError,
+    dismissWaiterStatus,
+    callWaiterForTable,
+  } = useCart();
 
-  const loadMenu = useCallback(async () => {
-    setMenuLoading(true);
-    setMenuError(false);
-    try {
-      const data = await fetchFoodusMenu();
-      setCategories(data.categories);
-      setProducts(data.products);
-      setTables(data.tables || []);
-      setActive((prev) =>
-        prev && data.categories.some((c) => c.id === prev) ? prev : data.categories[0]?.id || ""
-      );
-    } catch {
-      setMenuError(true);
-    } finally {
-      setMenuLoading(false);
-    }
-  }, [setTables]);
+  const [waiterModalOpen, setWaiterModalOpen] = useState(false);
+  const [modalTableInput, setModalTableInput] = useState("");
+  const waiterLimitReached = waiterCallCount >= MAX_WAITER_CALLS;
+  const remainingWaiterCalls = Math.max(0, MAX_WAITER_CALLS - waiterCallCount);
+
+  const loadMenu = useCallback(
+    async (silent = false) => {
+      if (!silent) {
+        setMenuLoading(true);
+        setMenuError(false);
+      }
+      try {
+        const data = await fetchFoodusMenu();
+        setCategories(data.categories);
+        setProducts(data.products);
+        setTables(data.tables || []);
+        syncMenuProducts(data.products);
+        setActive((prev) =>
+          prev && data.categories.some((c) => c.id === prev) ? prev : data.categories[0]?.id || ""
+        );
+      } catch {
+        if (!silent) setMenuError(true);
+      } finally {
+        if (!silent) setMenuLoading(false);
+      }
+    },
+    [setTables, syncMenuProducts]
+  );
 
   useEffect(() => {
-    void loadMenu();
+    void loadMenu(false);
+
+    const intervalId = window.setInterval(() => {
+      void loadMenu(true);
+    }, 12000);
+
+    const handleFocusOrVisible = () => {
+      if (document.visibilityState === "visible") {
+        void loadMenu(true);
+      }
+    };
+    window.addEventListener("focus", handleFocusOrVisible);
+    document.addEventListener("visibilitychange", handleFocusOrVisible);
+
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener("focus", handleFocusOrVisible);
+      document.removeEventListener("visibilitychange", handleFocusOrVisible);
+    };
   }, [loadMenu]);
 
   const activeCat = useMemo(
@@ -141,6 +192,28 @@ function IndexContent() {
 
   const toggleLang = () => setLang((l) => (l === "ar" ? "en" : "ar"));
 
+  const handleTopWaiterClick = async () => {
+    if (waiterLimitReached) {
+      await callWaiterForTable();
+      return;
+    }
+    const activeTbl = (session?.tableNumber || tableNumber).trim();
+    if (!activeTbl) {
+      setModalTableInput("");
+      setWaiterModalOpen(true);
+      return;
+    }
+    await callWaiterForTable(activeTbl);
+  };
+
+  const handleConfirmWaiterTable = async () => {
+    const picked = modalTableInput.trim();
+    if (!picked) return;
+    setTableNumber(picked);
+    setWaiterModalOpen(false);
+    await callWaiterForTable(picked);
+  };
+
   return (
     <div
       dir={isAr ? "rtl" : "ltr"}
@@ -149,23 +222,50 @@ function IndexContent() {
         isAr ? "font-arabic" : ""
       }`}
     >
-      {/* Top Floating Controls: Language Switcher & Cart */}
-      <div className="pointer-events-none fixed top-5 inset-x-0 z-50 flex justify-between px-5 sm:px-8">
+      {/* Top Floating Controls: Language Switcher, Centered Call Waiter, & Cart */}
+      <div className="pointer-events-none fixed top-5 inset-x-0 z-50 flex items-center justify-between gap-2 px-4 sm:px-8">
         {/* Language button */}
         <button
           onClick={toggleLang}
           aria-label="Switch language"
-          className="pointer-events-auto inline-flex items-center gap-2 rounded-full border border-gold/40 bg-background/80 px-4 py-2 text-sm font-bold text-gold backdrop-blur-xl shadow-gold transition-all hover:border-gold hover:shadow-glow-gold hover:scale-105 active:scale-95"
+          className="pointer-events-auto inline-flex items-center gap-2 rounded-full border border-gold/40 bg-background/80 px-3.5 sm:px-4 py-2 text-xs sm:text-sm font-bold text-gold backdrop-blur-xl shadow-gold transition-all hover:border-gold hover:shadow-glow-gold hover:scale-105 active:scale-95"
         >
           <Languages className="h-4 w-4" />
           <span>{t.switchTo}</span>
+        </button>
+
+        {/* Centered Call Waiter button */}
+        <button
+          type="button"
+          onClick={handleTopWaiterClick}
+          disabled={callingWaiter}
+          aria-label={isAr ? "استدعاء النادل" : "Call Waiter"}
+          className={`pointer-events-auto inline-flex items-center gap-1.5 sm:gap-2 rounded-full border px-3.5 sm:px-4 py-2 text-xs sm:text-sm font-bold backdrop-blur-xl transition-all hover:scale-105 active:scale-95 ${
+            waiterLimitReached
+              ? "border-amber-400/40 bg-background/80 text-amber-300/80"
+              : "border-gold/45 bg-background/85 text-gold shadow-gold hover:border-gold hover:shadow-glow-gold"
+          }`}
+        >
+          {callingWaiter ? (
+            <Loader2 className="h-4 w-4 animate-spin" />
+          ) : (
+            <BellRing className="h-4 w-4" />
+          )}
+          <span className="whitespace-nowrap">
+            {isAr ? "استدعاء النادل" : "Call Waiter"}
+          </span>
+          {waiterCallCount > 0 && (
+            <span className="font-display text-[11px] text-champagne/90 tabular-nums border-s border-gold/30 ps-1.5">
+              {waiterCallCount}/{MAX_WAITER_CALLS}
+            </span>
+          )}
         </button>
 
         {/* Shopping Cart button */}
         <button
           onClick={() => setIsOpen(true)}
           aria-label="Open order cart"
-          className="pointer-events-auto inline-flex items-center gap-2.5 rounded-full border border-gold/50 bg-background/85 px-4 py-2 text-sm font-bold text-gold backdrop-blur-xl shadow-gold transition-all hover:border-gold hover:shadow-glow-gold hover:scale-105 active:scale-95"
+          className="pointer-events-auto inline-flex items-center gap-2 sm:gap-2.5 rounded-full border border-gold/50 bg-background/85 px-3.5 sm:px-4 py-2 text-sm font-bold text-gold backdrop-blur-xl shadow-gold transition-all hover:border-gold hover:shadow-glow-gold hover:scale-105 active:scale-95"
         >
           <div className="relative">
             <ShoppingBag className="h-4 w-4 text-gold" />
@@ -184,12 +284,138 @@ function IndexContent() {
             {isAr ? "طلباتك" : "Orders"}
           </span>
           {totalHalalas > 0 && (
-            <span className="font-display text-xs text-champagne tabular-nums border-s border-gold/30 ps-2">
+            <span className="hidden sm:inline font-display text-xs text-champagne tabular-nums border-s border-gold/30 ps-2">
               {formatHalalasCompact(totalHalalas)} ر.س
             </span>
           )}
         </button>
       </div>
+
+      {/* Top Waiter Toast Feedback (when CartDrawer is closed) */}
+      <AnimatePresence>
+        {!isOpen && waiterStatus !== "idle" && (
+          <motion.div
+            initial={{ opacity: 0, y: -16 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -16 }}
+            className="fixed top-20 left-1/2 -translate-x-1/2 z-50 w-[92%] max-w-md"
+          >
+            <div
+              className={`flex items-start gap-2.5 rounded-2xl border px-4 py-3 text-xs backdrop-blur-2xl shadow-2xl ${
+                waiterStatus === "error"
+                  ? "border-rose-400/40 bg-[#120d10]/95 text-rose-200"
+                  : waiterStatus === "limit"
+                    ? "border-amber-400/40 bg-[#12100a]/95 text-amber-100"
+                    : "border-gold/40 bg-[#0d0d11]/95 text-champagne"
+              }`}
+            >
+              <BellRing className="h-4 w-4 shrink-0 text-gold mt-0.5" />
+              <p className="flex-1 leading-relaxed">
+                {waiterStatus === "limit"
+                  ? isAr
+                    ? "تم الوصول للحد الأقصى لاستدعاء النادل (7 مرات) لهذه الجلسة."
+                    : "You have reached the 7-call waiter limit for this session."
+                  : waiterStatus === "sent"
+                    ? isAr
+                      ? `تم استدعاء النادل لطاولة ${waiterTableNumber} — سيصلك خلال لحظات (متبقي ${remainingWaiterCalls} من ${MAX_WAITER_CALLS})`
+                      : `Waiter called for Table ${waiterTableNumber} — someone will be right with you (${remainingWaiterCalls} of ${MAX_WAITER_CALLS} calls remaining)`
+                    : waiterStatus === "duplicate"
+                      ? isAr
+                        ? `تم إرسال طلب استدعاء النادل لطاولة ${waiterTableNumber} — الموظف في طريقه إليك (متبقي ${remainingWaiterCalls} من ${MAX_WAITER_CALLS})`
+                        : `Waiter call active for Table ${waiterTableNumber} — staff is on the way (${remainingWaiterCalls} of ${MAX_WAITER_CALLS} calls remaining)`
+                      : waiterError ||
+                        (isAr
+                          ? "تعذر إرسال طلب استدعاء النادل حالياً."
+                          : "Unable to send waiter call right now.")}
+              </p>
+              <button
+                type="button"
+                onClick={dismissWaiterStatus}
+                className="text-muted-foreground hover:text-foreground"
+                aria-label="Close notice"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Lightweight Table Picker Modal for Top-Bar Call Waiter */}
+      <AnimatePresence>
+        {waiterModalOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center px-4">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setWaiterModalOpen(false)}
+              className="absolute inset-0 bg-black/80 backdrop-blur-md"
+            />
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95, y: 12 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 12 }}
+              className="relative w-full max-w-sm rounded-2xl border border-gold/30 bg-[#0d0d11]/95 p-6 shadow-2xl backdrop-blur-2xl space-y-4"
+            >
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <BellRing className="h-5 w-5 text-gold" />
+                  <h3 className="text-base font-bold text-champagne">
+                    {isAr ? "استدعاء النادل" : "Call Waiter"}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setWaiterModalOpen(false)}
+                  className="grid h-8 w-8 place-items-center rounded-full border border-gold/20 text-muted-foreground hover:text-gold"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                {isAr
+                  ? "اختر رقم طاولتك وسنحفظه لجلستك الحالية."
+                  : "Select your table number and we'll keep it for your session."}
+              </p>
+              {tables.length > 0 ? (
+                <select
+                  value={modalTableInput}
+                  onChange={(e) => setModalTableInput(e.target.value)}
+                  className="w-full rounded-lg border border-gold/30 bg-onyx/90 px-3 py-2.5 text-[16px] text-foreground focus:border-gold focus:outline-none"
+                >
+                  <option value="">
+                    {isAr ? "— اختر رقم طاولتك —" : "— Select your table —"}
+                  </option>
+                  {tables.map((tbl) => (
+                    <option key={tbl.table_number} value={tbl.table_number}>
+                      {isAr
+                        ? tbl.labelAr || `طاولة ${tbl.table_number}`
+                        : tbl.labelEn || `Table ${tbl.table_number}`}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  type="text"
+                  value={modalTableInput}
+                  onChange={(e) => setModalTableInput(e.target.value)}
+                  placeholder={isAr ? "أدخل رقم الطاولة (1-25)" : "Enter table number (1-25)"}
+                  className="w-full rounded-lg border border-gold/30 bg-onyx/90 px-3 py-2.5 text-[16px] text-foreground focus:border-gold focus:outline-none"
+                />
+              )}
+              <button
+                type="button"
+                disabled={!modalTableInput.trim() || callingWaiter}
+                onClick={handleConfirmWaiterTable}
+                className="w-full rounded-full bg-gold-gradient py-2.5 px-5 text-sm font-bold text-primary-foreground shadow-gold hover:shadow-glow-gold disabled:opacity-50"
+              >
+                {isAr ? "استدعاء النادل الآن" : "Call Waiter Now"}
+              </button>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
 
       {/* HERO */}
       <section className="relative h-screen w-full overflow-hidden">
@@ -475,10 +701,20 @@ function IndexContent() {
                       {/* Order Action Footer */}
                       <div className="relative mt-4 pt-3 flex items-center justify-between border-t border-gold/20">
                         <span className="text-[11px] font-medium text-muted-foreground/80">
-                          {isAr ? "إضافة إلى طلبك" : "Add to order"}
+                          {item.isAvailable === false || item.soldOut === true
+                            ? isAr
+                              ? "غير متوفر حالياً"
+                              : "Currently unavailable"
+                            : isAr
+                              ? "إضافة إلى طلبك"
+                              : "Add to order"}
                         </span>
 
-                        {qty === 0 ? (
+                        {item.isAvailable === false || item.soldOut === true ? (
+                          <span className="inline-flex items-center rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs font-bold text-muted-foreground cursor-not-allowed">
+                            {isAr ? "نفد" : "Sold Out"}
+                          </span>
+                        ) : qty === 0 ? (
                           <button
                             type="button"
                             onClick={() => addItem(item)}

@@ -35,7 +35,9 @@ export type CartItem = {
 };
 
 export type SessionNotice = "confirmed" | "expired" | null;
-export type WaiterCallStatus = "idle" | "sent" | "duplicate" | "error";
+export type WaiterCallStatus = "idle" | "sent" | "duplicate" | "limit" | "error";
+
+export const MAX_WAITER_CALLS = 7;
 
 type CartContextType = {
   items: CartItem[];
@@ -53,6 +55,7 @@ type CartContextType = {
   sessionNotice: SessionNotice;
   confirmedTableNumber: string | null;
   callingWaiter: boolean;
+  waiterCallCount: number;
   waiterStatus: WaiterCallStatus;
   waiterTableNumber: string | null;
   waiterError: string | null;
@@ -60,6 +63,7 @@ type CartContextType = {
   setTableNumber: (table: string) => void;
   setNotes: (notes: string) => void;
   setTables: (tables: FoodusTable[]) => void;
+  syncMenuProducts: (products: FoodusProduct[]) => void;
   clearSubmitError: () => void;
   dismissNotice: () => void;
   dismissWaiterStatus: () => void;
@@ -69,7 +73,7 @@ type CartContextType = {
   decrement: (id: string) => void;
   clearCart: () => void;
   getItemQty: (productId: string) => number;
-  refreshSession: (tokenOverride?: string) => Promise<void>;
+  refreshSession: (tokenOverride?: string, silent?: boolean) => Promise<void>;
   submitOrder: (selectedTable?: string) => Promise<boolean>;
   callWaiterForTable: (selectedTable?: string, note?: string) => Promise<boolean>;
 };
@@ -77,6 +81,7 @@ type CartContextType = {
 const CartContext = createContext<CartContextType | null>(null);
 
 const STORAGE_KEY = "lavoa_cart_v2";
+const WAITER_CALLS_KEY = "lavoa_waiter_calls_v1";
 
 function makeCartItemId(productId: string, modifierOptionIds?: string[]): string {
   if (!modifierOptionIds || modifierOptionIds.length === 0) return productId;
@@ -97,6 +102,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
   const [sessionNotice, setSessionNotice] = useState<SessionNotice>(null);
   const [confirmedTableNumber, setConfirmedTableNumber] = useState<string | null>(null);
   const [callingWaiter, setCallingWaiter] = useState(false);
+  const [waiterCallCount, setWaiterCallCount] = useState(0);
   const [waiterStatus, setWaiterStatus] = useState<WaiterCallStatus>("idle");
   const [waiterTableNumber, setWaiterTableNumber] = useState<string | null>(null);
   const [waiterError, setWaiterError] = useState<string | null>(null);
@@ -104,21 +110,28 @@ export function CartProvider({ children }: { children: ReactNode }) {
 
   const handleSessionExpired = useCallback(() => {
     clearStoredSession();
+    try {
+      localStorage.removeItem(WAITER_CALLS_KEY);
+    } catch {
+      // Ignore storage errors
+    }
     setSession(null);
     setLiveSession(null);
     setTableNumber("");
     setConfirmedTableNumber(null);
+    setWaiterCallCount(0);
+    setWaiterStatus("idle");
     setSessionNotice("expired");
   }, []);
 
   const refreshSession = useCallback(
-    async (tokenOverride?: string) => {
+    async (tokenOverride?: string, silent = false) => {
       const token = tokenOverride ?? session?.sessionToken;
       if (!token) {
         setLiveSession(null);
         return;
       }
-      setSessionLoading(true);
+      if (!silent) setSessionLoading(true);
       try {
         const data = await fetchFoodusSession(token);
         setLiveSession(data);
@@ -133,13 +146,13 @@ export function CartProvider({ children }: { children: ReactNode }) {
           handleSessionExpired();
         }
       } finally {
-        setSessionLoading(false);
+        if (!silent) setSessionLoading(false);
       }
     },
     [session?.sessionToken, handleSessionExpired]
   );
 
-  // Load cart and stored FoodUs session from localStorage on mount
+  // Load cart, stored session, and waiter call count from localStorage on mount
   useEffect(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
@@ -153,6 +166,13 @@ export function CartProvider({ children }: { children: ReactNode }) {
       if (storedSession) {
         setSession(storedSession);
         setTableNumber(storedSession.tableNumber);
+      }
+      const savedCalls = localStorage.getItem(WAITER_CALLS_KEY);
+      if (savedCalls) {
+        const parsedCalls = Number.parseInt(savedCalls, 10);
+        if (!Number.isNaN(parsedCalls) && parsedCalls >= 0) {
+          setWaiterCallCount(Math.min(parsedCalls, MAX_WAITER_CALLS));
+        }
       }
     } catch {
       // Ignore JSON parse errors
@@ -171,14 +191,73 @@ export function CartProvider({ children }: { children: ReactNode }) {
     }
   }, [items, isLoaded]);
 
-  // Fetch /session whenever the guest opens طلباتك and has a stored sessionToken
+  // Persist waiter call count
   useEffect(() => {
-    if (isOpen && session?.sessionToken) {
-      void refreshSession(session.sessionToken);
+    if (!isLoaded) return;
+    try {
+      localStorage.setItem(WAITER_CALLS_KEY, String(waiterCallCount));
+    } catch {
+      // Ignore quota errors
     }
+  }, [waiterCallCount, isLoaded]);
+
+  // Fetch /session whenever طلباتك is opened, and poll every 12s while open or on tab focus
+  useEffect(() => {
+    const token = session?.sessionToken;
+    if (!token) return;
+
+    if (isOpen) {
+      void refreshSession(token);
+    }
+
+    const intervalId = isOpen
+      ? window.setInterval(() => {
+          void refreshSession(token, true);
+        }, 12000)
+      : undefined;
+
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void refreshSession(token, true);
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibility);
+
+    return () => {
+      if (intervalId !== undefined) window.clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", handleVisibility);
+    };
   }, [isOpen, session?.sessionToken, refreshSession]);
 
+  const syncMenuProducts = useCallback((products: FoodusProduct[]) => {
+    const byId = new Map(products.map((p) => [p.id, p]));
+    setItems((prev) => {
+      if (prev.length === 0) return prev;
+      let changed = false;
+      const next = prev.map((item) => {
+        const fresh = byId.get(item.productId);
+        if (!fresh) return item;
+        if (
+          fresh.base_price_halalas !== item.priceHalalas ||
+          fresh.nameAr !== item.name ||
+          fresh.nameEn !== item.nameEn
+        ) {
+          changed = true;
+          return {
+            ...item,
+            priceHalalas: fresh.base_price_halalas,
+            name: fresh.nameAr,
+            nameEn: fresh.nameEn,
+          };
+        }
+        return item;
+      });
+      return changed ? next : prev;
+    });
+  }, []);
+
   const addItem = useCallback((product: FoodusProduct, modifierOptionIds?: string[]) => {
+    if (product.isAvailable === false || product.soldOut === true) return;
     const id = makeCartItemId(product.id, modifierOptionIds);
     setItems((prev) => {
       const existing = prev.find((i) => i.id === id);
@@ -314,6 +393,11 @@ export function CartProvider({ children }: { children: ReactNode }) {
     async (selectedTable?: string, note?: string): Promise<boolean> => {
       if (callingWaiter) return false;
 
+      if (waiterCallCount >= MAX_WAITER_CALLS) {
+        setWaiterStatus("limit");
+        return false;
+      }
+
       const resolvedTable = (session?.tableNumber || selectedTable || tableNumber).trim();
       if (!resolvedTable) {
         return false;
@@ -329,15 +413,22 @@ export function CartProvider({ children }: { children: ReactNode }) {
           sessionToken: session?.sessionToken,
           note,
         });
+        setWaiterCallCount((c) => Math.min(c + 1, MAX_WAITER_CALLS));
         setWaiterTableNumber(resolvedTable);
         setWaiterStatus("sent");
         return true;
       } catch (err) {
         if (err instanceof FoodusApiError) {
           if (err.status === 409) {
+            setWaiterCallCount((c) => Math.min(c + 1, MAX_WAITER_CALLS));
             setWaiterTableNumber(resolvedTable);
             setWaiterStatus("duplicate");
             return true;
+          }
+          if (err.status === 429 || err.code?.toUpperCase().includes("LIMIT")) {
+            setWaiterCallCount(MAX_WAITER_CALLS);
+            setWaiterStatus("limit");
+            return false;
           }
           if (err.status === 410 || err.code === "SESSION_CLOSED_OR_EXPIRED") {
             handleSessionExpired();
@@ -353,7 +444,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
         setCallingWaiter(false);
       }
     },
-    [callingWaiter, session, tableNumber, handleSessionExpired]
+    [callingWaiter, waiterCallCount, session, tableNumber, handleSessionExpired]
   );
 
   const { itemCount, totalHalalas } = useMemo(() => {
@@ -384,6 +475,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
         sessionNotice,
         confirmedTableNumber,
         callingWaiter,
+        waiterCallCount,
         waiterStatus,
         waiterTableNumber,
         waiterError,
@@ -391,6 +483,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
         setTableNumber,
         setNotes,
         setTables,
+        syncMenuProducts,
         clearSubmitError,
         dismissNotice,
         dismissWaiterStatus,

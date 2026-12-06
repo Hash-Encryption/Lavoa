@@ -15,7 +15,7 @@ import {
   RefreshCw,
   BellRing,
 } from "lucide-react";
-import { useCart } from "@/lib/cart";
+import { MAX_WAITER_CALLS, useCart } from "@/lib/cart";
 import { formatHalalas, type FoodusSessionItem } from "@/lib/foodus";
 
 type Props = {
@@ -31,7 +31,7 @@ function translateStatus(status: string | undefined, isAr: boolean): string {
       return isAr ? "تم التأكيد" : "Confirmed";
     case "preparing":
     case "in_progress":
-      return isAr ? "قيد التحضير" : "Preparing";
+      return isAr ? "قيد التحضير" : "In Kitchen";
     case "ready":
       return isAr ? "جاهز" : "Ready";
     case "served":
@@ -41,7 +41,7 @@ function translateStatus(status: string | undefined, isAr: boolean): string {
     case "rejected":
       return isAr ? "ملغي" : "Cancelled";
     default:
-      return isAr ? "بانتظار التأكيد" : "Pending";
+      return isAr ? "بانتظار تأكيد الموظف" : "Awaiting Staff Confirmation";
   }
 }
 
@@ -79,6 +79,7 @@ export function CartDrawer({ lang }: Props) {
     confirmedTableNumber,
     dismissNotice,
     callingWaiter,
+    waiterCallCount,
     waiterStatus,
     waiterTableNumber,
     waiterError,
@@ -90,6 +91,8 @@ export function CartDrawer({ lang }: Props) {
 
   const [tablePromptError, setTablePromptError] = useState(false);
   const isAr = lang === "ar";
+  const remainingWaiterCalls = Math.max(0, MAX_WAITER_CALLS - waiterCallCount);
+  const waiterLimitReached = waiterCallCount >= MAX_WAITER_CALLS;
 
   const activeTable = session?.tableNumber || liveSession?.tableNumber || tableNumber;
 
@@ -302,13 +305,31 @@ export function CartDrawer({ lang }: Props) {
               )}
 
               {/* Waiter Call Status Feedback */}
+              {waiterStatus === "limit" && (
+                <div className="flex items-start gap-3 rounded-xl border border-amber-400/40 bg-amber-500/10 p-3.5 text-xs text-amber-100">
+                  <AlertCircle className="h-4 w-4 shrink-0 text-amber-400 mt-0.5" />
+                  <p className="flex-1 leading-relaxed font-medium">
+                    {isAr
+                      ? "تم الوصول للحد الأقصى لاستدعاء النادل (7 مرات) لهذه الجلسة."
+                      : "You have reached the 7-call waiter limit for this session."}
+                  </p>
+                  <button
+                    onClick={dismissWaiterStatus}
+                    className="text-amber-300/70 hover:text-amber-200"
+                    aria-label="Dismiss waiter limit notice"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )}
+
               {waiterStatus === "sent" && (
                 <div className="flex items-start gap-3 rounded-xl border border-gold/40 bg-gold/10 p-3.5 text-xs text-champagne">
                   <BellRing className="h-4 w-4 shrink-0 text-gold mt-0.5" />
                   <p className="flex-1 leading-relaxed font-medium">
                     {isAr
-                      ? `تم استدعاء النادل لطاولة ${waiterTableNumber} — سيصلك خلال لحظات`
-                      : `Waiter called for Table ${waiterTableNumber} — someone will be right with you`}
+                      ? `تم استدعاء النادل لطاولة ${waiterTableNumber} — سيصلك خلال لحظات (متبقي ${remainingWaiterCalls} من ${MAX_WAITER_CALLS})`
+                      : `Waiter called for Table ${waiterTableNumber} — someone will be right with you (${remainingWaiterCalls} of ${MAX_WAITER_CALLS} calls remaining)`}
                   </p>
                   <button
                     onClick={dismissWaiterStatus}
@@ -325,8 +346,8 @@ export function CartDrawer({ lang }: Props) {
                   <BellRing className="h-4 w-4 shrink-0 text-gold mt-0.5" />
                   <p className="flex-1 leading-relaxed">
                     {isAr
-                      ? `تم إرسال طلب استدعاء النادل مسبقاً لطاولة ${waiterTableNumber} — الموظف في طريقه إليك`
-                      : `A waiter has already been called for Table ${waiterTableNumber} — staff is on the way`}
+                      ? `تم إرسال طلب استدعاء النادل لطاولة ${waiterTableNumber} — الموظف في طريقه إليك (متبقي ${remainingWaiterCalls} من ${MAX_WAITER_CALLS})`
+                      : `Waiter call active for Table ${waiterTableNumber} — staff is on the way (${remainingWaiterCalls} of ${MAX_WAITER_CALLS} calls remaining)`}
                   </p>
                   <button
                     onClick={dismissWaiterStatus}
@@ -365,8 +386,8 @@ export function CartDrawer({ lang }: Props) {
                       <Receipt className="h-4 w-4 text-gold" />
                       <h4 className="text-sm font-bold text-champagne">
                         {isAr
-                          ? `فاتورتك الحالية — طاولة ${activeTable}`
-                          : `Current Bill — Table ${activeTable}`}
+                          ? `طلباتي — طاولة ${activeTable}`
+                          : `My Orders — Table ${activeTable}`}
                       </h4>
                     </div>
                     <button
@@ -402,6 +423,11 @@ export function CartDrawer({ lang }: Props) {
                                 <p className="font-semibold text-foreground truncate">
                                   {item.quantity}× {title}
                                 </p>
+                                {item.notes && (
+                                  <p className="mt-0.5 text-[10px] text-muted-foreground truncate">
+                                    {item.notes}
+                                  </p>
+                                )}
                                 <span className="inline-block mt-0.5 text-[10px] text-gold/80">
                                   {translateStatus(status, isAr)}
                                 </span>
@@ -424,7 +450,7 @@ export function CartDrawer({ lang }: Props) {
                           <span className="tabular-nums">S.R {formatHalalas(vatHalalas)}</span>
                         </div>
                         <div className="flex justify-between pt-1 text-sm font-bold text-gold">
-                          <span>{isAr ? "إجمالي الفاتورة" : "Grand Total"}</span>
+                          <span>{isAr ? "إجمالي المصروف" : "Total Spent"}</span>
                           <span className="font-display tabular-nums">
                             S.R {formatHalalas(grandTotalHalalas)}
                           </span>
@@ -633,9 +659,9 @@ export function CartDrawer({ lang }: Props) {
                 {/* Call Waiter Button */}
                 <button
                   type="button"
-                  disabled={callingWaiter}
+                  disabled={callingWaiter || waiterLimitReached}
                   onClick={handleCallWaiter}
-                  className="w-full flex items-center justify-center gap-2 rounded-full border border-gold/40 bg-gold/10 py-2.5 px-4 text-xs sm:text-sm font-bold text-gold transition-all hover:bg-gold/20 hover:border-gold disabled:opacity-60"
+                  className="w-full flex items-center justify-center gap-2 rounded-full border border-gold/40 bg-gold/10 py-2.5 px-4 text-xs sm:text-sm font-bold text-gold transition-all hover:bg-gold/20 hover:border-gold disabled:opacity-50 disabled:pointer-events-none"
                 >
                   {callingWaiter ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
@@ -643,13 +669,17 @@ export function CartDrawer({ lang }: Props) {
                     <BellRing className="h-4 w-4" />
                   )}
                   <span>
-                    {callingWaiter
+                    {waiterLimitReached
                       ? isAr
-                        ? "جاري استدعاء النادل..."
-                        : "Calling waiter..."
-                      : isAr
-                        ? "استدعاء النادل"
-                        : "Call Waiter"}
+                        ? "تم الوصول للحد الأقصى (7/7)"
+                        : "Waiter Call Limit Reached (7/7)"
+                      : callingWaiter
+                        ? isAr
+                          ? "جاري استدعاء النادل..."
+                          : "Calling waiter..."
+                        : isAr
+                          ? `استدعاء النادل (${waiterCallCount}/${MAX_WAITER_CALLS})`
+                          : `Call Waiter (${waiterCallCount}/${MAX_WAITER_CALLS})`}
                   </span>
                 </button>
               </div>

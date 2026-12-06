@@ -58,6 +58,7 @@ export type FoodusProduct = {
   formatted_sar?: string;
   modifierGroupIds?: string[];
   isAvailable?: boolean;
+  soldOut?: boolean;
 };
 
 export type FoodusTable = {
@@ -282,7 +283,6 @@ export async function fetchFoodusMenu(): Promise<FoodusMenuResponse> {
   const sortedCategories = [...(data.categories || [])].sort(
     (a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)
   );
-  const availableProducts = (data.products || []).filter((p) => p.isAvailable !== false);
   const tables: FoodusTable[] =
     data.tables && data.tables.length > 0
       ? sortTableNumbers(data.tables)
@@ -291,7 +291,7 @@ export async function fetchFoodusMenu(): Promise<FoodusMenuResponse> {
   return {
     ...data,
     categories: sortedCategories,
-    products: availableProducts,
+    products: data.products || [],
     tables,
   };
 }
