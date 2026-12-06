@@ -1,9 +1,27 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Instagram, Sparkles, Languages, Coffee, MapPin, ShoppingBag, Plus, Minus } from "lucide-react";
+import {
+  Instagram,
+  Sparkles,
+  Languages,
+  Coffee,
+  MapPin,
+  ShoppingBag,
+  Plus,
+  Minus,
+  Loader2,
+  WifiOff,
+  RefreshCw,
+} from "lucide-react";
 import heroImg from "@/assets/hero-lounge.jpg";
-import { MENU } from "@/lib/menu-data";
+import {
+  fetchFoodusMenu,
+  formatHalalas,
+  formatHalalasCompact,
+  type FoodusCategory,
+  type FoodusProduct,
+} from "@/lib/foodus";
 import { CartProvider, useCart } from "@/lib/cart";
 import { CartDrawer } from "@/components/CartDrawer";
 
@@ -66,16 +84,53 @@ export function Index() {
 
 function IndexContent() {
   const [lang, setLang] = useState<Lang>("ar");
-  const [active, setActive] = useState(MENU[0].id);
+  const [categories, setCategories] = useState<FoodusCategory[]>([]);
+  const [products, setProducts] = useState<FoodusProduct[]>([]);
+  const [menuLoading, setMenuLoading] = useState(true);
+  const [menuError, setMenuError] = useState(false);
+  const [active, setActive] = useState("");
   const menuRef = useRef<HTMLDivElement>(null);
   const tabsRef = useRef<HTMLDivElement>(null);
-  const activeCat = MENU.find((c) => c.id === active) ?? MENU[0];
   const t = T[lang];
   const isAr = lang === "ar";
 
-  const { itemCount, totalPrice, isOpen, setIsOpen, addItem, decrement, getItemQty, getItemId } = useCart();
+  const { itemCount, totalHalalas, isOpen, setIsOpen, addItem, decrement, getItemQty, setTables } =
+    useCart();
+
+  const loadMenu = useCallback(async () => {
+    setMenuLoading(true);
+    setMenuError(false);
+    try {
+      const data = await fetchFoodusMenu();
+      setCategories(data.categories);
+      setProducts(data.products);
+      setTables(data.tables || []);
+      setActive((prev) =>
+        prev && data.categories.some((c) => c.id === prev) ? prev : data.categories[0]?.id || ""
+      );
+    } catch {
+      setMenuError(true);
+    } finally {
+      setMenuLoading(false);
+    }
+  }, [setTables]);
 
   useEffect(() => {
+    void loadMenu();
+  }, [loadMenu]);
+
+  const activeCat = useMemo(
+    () => categories.find((c) => c.id === active) ?? categories[0],
+    [categories, active]
+  );
+
+  const activeProducts = useMemo(() => {
+    if (!activeCat) return [];
+    return products.filter((p) => p.categoryId === activeCat.id);
+  }, [products, activeCat]);
+
+  useEffect(() => {
+    if (!active) return;
     const el = tabsRef.current?.querySelector<HTMLButtonElement>(`[data-tab="${active}"]`);
     el?.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
   }, [active]);
@@ -128,9 +183,9 @@ function IndexContent() {
           <span className="font-bold text-xs sm:text-sm">
             {isAr ? "طلباتك" : "Orders"}
           </span>
-          {totalPrice > 0 && (
+          {totalHalalas > 0 && (
             <span className="font-display text-xs text-champagne tabular-nums border-s border-gold/30 ps-2">
-              {totalPrice.toFixed(0)} ر.س
+              {formatHalalasCompact(totalHalalas)} ر.س
             </span>
           )}
         </button>
@@ -239,197 +294,229 @@ function IndexContent() {
         </div>
 
         {/* Sticky tabs */}
-        <div className="sticky top-0 z-30 mt-10 border-y border-gold/10 bg-background/70 backdrop-blur-xl">
-          <div
-            ref={tabsRef}
-            className="mx-auto flex max-w-6xl gap-2 overflow-x-auto px-4 py-4 [&::-webkit-scrollbar]:hidden"
-            style={{ scrollbarWidth: "none" }}
-          >
-            {MENU.map((cat) => {
-              const isActive = active === cat.id;
-              return (
-                <button
-                  key={cat.id}
-                  data-tab={cat.id}
-                  onClick={() => setActive(cat.id)}
-                  className={`relative shrink-0 rounded-full px-5 py-2.5 text-sm font-bold transition-all ${
-                    isActive ? "text-primary-foreground" : "text-muted-foreground hover:text-gold"
-                  }`}
-                >
-                  {isActive && (
-                    <motion.span
-                      layoutId="activeTab"
-                      transition={{ type: "spring", stiffness: 300, damping: 30 }}
-                      className="absolute inset-0 rounded-full bg-gold-gradient shadow-gold"
-                    />
-                  )}
-                  <span className="relative z-10 whitespace-nowrap">
-                    {isAr ? cat.label : cat.labelEn}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Items grid */}
-        <div className="mx-auto max-w-6xl px-4 pt-12">
-          <AnimatePresence mode="wait">
-            <motion.div
-              key={activeCat.id + lang}
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -10 }}
-              transition={{ duration: 0.4 }}
-              className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3"
+        {categories.length > 0 && (
+          <div className="sticky top-0 z-30 mt-10 border-y border-gold/10 bg-background/70 backdrop-blur-xl">
+            <div
+              ref={tabsRef}
+              className="mx-auto flex max-w-6xl gap-2 overflow-x-auto px-4 py-4 [&::-webkit-scrollbar]:hidden"
+              style={{ scrollbarWidth: "none" }}
             >
-              {activeCat.items.map((item, i) => {
-                const name = isAr ? item.name : item.nameEn;
-                const desc = isAr ? item.desc : item.descEn;
-                const itemId = getItemId(item.nameEn, item.name, activeCat.id);
-                const qty = getItemQty(itemId);
-
+              {categories.map((cat) => {
+                const isActive = activeCat?.id === cat.id;
                 return (
-                  <motion.article
-                    key={name}
-                    initial={{ opacity: 0, y: 30 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ duration: 0.5, delay: Math.min(i * 0.05, 0.6) }}
-                    whileHover={{ y: -6 }}
-                    className={`glass-card group relative overflow-hidden rounded-2xl p-4 transition-all duration-500 hover:border-gold/60 hover:shadow-glow-gold flex flex-col justify-between ${
-                      qty > 0 ? "border-gold/50 shadow-gold" : ""
+                  <button
+                    key={cat.id}
+                    data-tab={cat.id}
+                    onClick={() => setActive(cat.id)}
+                    className={`relative shrink-0 rounded-full px-5 py-2.5 text-sm font-bold transition-all ${
+                      isActive ? "text-primary-foreground" : "text-muted-foreground hover:text-gold"
                     }`}
                   >
-                    <div className="absolute inset-0 opacity-0 bg-gradient-to-br from-gold/10 via-transparent to-transparent transition-opacity duration-500 group-hover:opacity-100" />
-                    
-                    <div className="relative flex items-stretch gap-4">
-                      {/* Thumbnail */}
-                      <div className="relative shrink-0 h-24 w-24 sm:h-28 sm:w-28 overflow-hidden rounded-xl ring-1 ring-gold/25">
-                        {item.imageUrl ? (
-                          <img
-                            src={item.imageUrl}
-                            alt={name}
-                            loading="lazy"
-                            className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-110"
-                          />
-                        ) : (
-                          <div
-                            className="relative h-full w-full flex flex-col items-center justify-center p-2 text-center select-none overflow-hidden"
-                            style={{
-                              background:
-                                "radial-gradient(circle at 50% 35%, color-mix(in oklab, var(--gold) 18%, transparent), transparent 70%), linear-gradient(145deg, color-mix(in oklab, var(--charcoal) 85%, transparent), color-mix(in oklab, var(--onyx) 98%, transparent))",
-                            }}
-                          >
-                            <div className="pointer-events-none absolute inset-1.5 rounded-lg border border-gold/25" />
-                            <span className="font-display italic text-[8px] tracking-[0.22em] uppercase text-gold/70 mb-1">
-                              LAVOA
-                            </span>
-                            {activeCat.id === "shisha" ? (
-                              <svg
-                                viewBox="0 0 24 24"
-                                fill="none"
-                                stroke="currentColor"
-                                strokeWidth="1.5"
-                                strokeLinecap="round"
-                                strokeLinejoin="round"
-                                className="h-6 w-6 text-gold/85 mb-1 shrink-0"
-                                aria-hidden="true"
-                              >
-                                <path d="M10 3h4l-1 3h-2l-1-3z" />
-                                <path d="M12 6v4" />
-                                <path d="M9.5 10h5" />
-                                <path d="M12 10c-2.5 2-4 4.2-4 6.5A4 4 0 0 0 12 20.5a4 4 0 0 0 4-4c0-2.3-1.5-4.5-4-6.5z" />
-                                <path d="M8.5 20.5h7" />
-                                <path d="M14.5 13.5c2 0 3.5 1 3.5 2.5s-1 2.5 1.5 3.5" />
-                              </svg>
-                            ) : (
-                              <div className="flex items-center gap-1.5 mb-1">
-                                <span className="h-px w-3 bg-gold/50" />
-                                <span className="h-1 w-1 rotate-45 bg-gold/80" />
-                                <span className="h-px w-3 bg-gold/50" />
-                              </div>
-                            )}
-                            <span
-                              className="text-[11px] sm:text-xs font-bold leading-snug line-clamp-2 px-1"
-                              style={{ color: "var(--champagne)" }}
-                            >
-                              {name}
-                            </span>
-                          </div>
-                        )}
-                        <div className="pointer-events-none absolute inset-0 ring-1 ring-inset ring-white/5 rounded-xl" />
-                      </div>
-
-                      {/* Content */}
-                      <div className="flex-1 min-w-0 flex flex-col">
-                        <div className="flex items-start justify-between gap-3">
-                          <h3 className="text-base sm:text-lg font-bold text-foreground leading-tight flex-1">
-                            {name}
-                          </h3>
-                          <div
-                            className="shrink-0 rounded-full border border-gold/50 px-2.5 py-0.5"
-                            style={{ backgroundColor: "color-mix(in oklab, var(--onyx) 85%, transparent)" }}
-                          >
-                            <span
-                              className="font-display font-bold text-sm tabular-nums"
-                              style={{ color: "var(--champagne)" }}
-                            >
-                              S.R {item.price.toFixed(2)}
-                            </span>
-                          </div>
-                        </div>
-                        {desc && (
-                          <p className="mt-2 text-xs sm:text-sm text-muted-foreground leading-relaxed line-clamp-2">
-                            {desc}
-                          </p>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Order Action Footer */}
-                    <div className="relative mt-4 pt-3 flex items-center justify-between border-t border-gold/20">
-                      <span className="text-[11px] font-medium text-muted-foreground/80">
-                        {isAr ? "إضافة إلى طلبك" : "Add to order"}
-                      </span>
-
-                      {qty === 0 ? (
-                        <button
-                          type="button"
-                          onClick={() => addItem(item, activeCat.id)}
-                          className="inline-flex items-center gap-1.5 rounded-full border border-gold/40 bg-gold/15 px-3 py-1 text-xs font-bold text-gold transition-all hover:bg-gold hover:text-black hover:shadow-gold hover:scale-105 active:scale-95"
-                        >
-                          <Plus className="h-3.5 w-3.5" />
-                          <span>{isAr ? "أضف" : "Add"}</span>
-                        </button>
-                      ) : (
-                        <div className="inline-flex items-center gap-2 rounded-full border border-gold/60 bg-onyx px-2 py-0.5 shadow-gold">
-                          <button
-                            type="button"
-                            onClick={() => decrement(itemId)}
-                            className="grid h-6 w-6 place-items-center rounded-full text-gold hover:bg-gold/20 transition-colors"
-                            aria-label="Decrease quantity"
-                          >
-                            <Minus className="h-3 w-3" />
-                          </button>
-                          <span className="w-5 text-center text-xs font-black tabular-nums text-champagne">
-                            {qty}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => addItem(item, activeCat.id)}
-                            className="grid h-6 w-6 place-items-center rounded-full text-gold hover:bg-gold/20 transition-colors"
-                            aria-label="Increase quantity"
-                          >
-                            <Plus className="h-3 w-3" />
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  </motion.article>
+                    {isActive && (
+                      <motion.span
+                        layoutId="activeTab"
+                        transition={{ type: "spring", stiffness: 300, damping: 30 }}
+                        className="absolute inset-0 rounded-full bg-gold-gradient shadow-gold"
+                      />
+                    )}
+                    <span className="relative z-10 whitespace-nowrap">
+                      {isAr ? cat.nameAr : cat.nameEn}
+                    </span>
+                  </button>
                 );
               })}
-            </motion.div>
-          </AnimatePresence>
+            </div>
+          </div>
+        )}
+
+        {/* Items grid / Loading / Offline fallback */}
+        <div className="mx-auto max-w-6xl px-4 pt-12">
+          {menuLoading ? (
+            <div className="flex flex-col items-center justify-center py-20 text-center">
+              <Loader2 className="h-8 w-8 animate-spin text-gold mb-4" />
+              <p className="text-sm text-muted-foreground">
+                {isAr ? "جاري تحميل القائمة المباشرة..." : "Loading live menu..."}
+              </p>
+            </div>
+          ) : menuError ? (
+            <div className="glass-card mx-auto max-w-md rounded-2xl p-8 text-center">
+              <div className="mx-auto mb-4 grid h-14 w-14 place-items-center rounded-full border border-gold/30 bg-gold/10 text-gold">
+                <WifiOff className="h-6 w-6" />
+              </div>
+              <h3 className="text-lg font-bold text-champagne">
+                {isAr ? "تعذر الاتصال بالقائمة" : "Unable to load live menu"}
+              </h3>
+              <p className="mt-2 text-xs sm:text-sm text-muted-foreground">
+                {isAr
+                  ? "يرجى التحقق من اتصال الإنترنت والمحاولة مرة أخرى."
+                  : "Please check your connection and try again."}
+              </p>
+              <button
+                type="button"
+                onClick={() => loadMenu()}
+                className="mt-5 inline-flex items-center gap-2 rounded-full bg-gold-gradient px-6 py-2.5 text-sm font-bold text-primary-foreground shadow-gold hover:shadow-glow-gold transition-all"
+              >
+                <RefreshCw className="h-4 w-4" />
+                <span>{isAr ? "إعادة المحاولة" : "Retry"}</span>
+              </button>
+            </div>
+          ) : activeCat ? (
+            <AnimatePresence mode="wait">
+              <motion.div
+                key={activeCat.id + lang}
+                initial={{ opacity: 0, y: 20 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -10 }}
+                transition={{ duration: 0.4 }}
+                className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3"
+              >
+                {activeProducts.map((item, i) => {
+                  const name = isAr ? item.nameAr : item.nameEn;
+                  const desc = isAr ? item.descriptionAr : item.descriptionEn;
+                  const qty = getItemQty(item.id);
+
+                  return (
+                    <motion.article
+                      key={item.id}
+                      initial={{ opacity: 0, y: 30 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ duration: 0.5, delay: Math.min(i * 0.05, 0.6) }}
+                      whileHover={{ y: -6 }}
+                      className={`glass-card group relative overflow-hidden rounded-2xl p-4 transition-all duration-500 hover:border-gold/60 hover:shadow-glow-gold flex flex-col justify-between ${
+                        qty > 0 ? "border-gold/50 shadow-gold" : ""
+                      }`}
+                    >
+                      <div className="absolute inset-0 opacity-0 bg-gradient-to-br from-gold/10 via-transparent to-transparent transition-opacity duration-500 group-hover:opacity-100" />
+                      
+                      <div className="relative flex items-stretch gap-4">
+                        {/* Thumbnail */}
+                        <div className="relative shrink-0 h-24 w-24 sm:h-28 sm:w-28 overflow-hidden rounded-xl ring-1 ring-gold/25">
+                          {item.imageUrl ? (
+                            <img
+                              src={item.imageUrl}
+                              alt={name}
+                              loading="lazy"
+                              className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-110"
+                            />
+                          ) : (
+                            <div
+                              className="relative h-full w-full flex flex-col items-center justify-center p-2 text-center select-none overflow-hidden"
+                              style={{
+                                background:
+                                  "radial-gradient(circle at 50% 35%, color-mix(in oklab, var(--gold) 18%, transparent), transparent 70%), linear-gradient(145deg, color-mix(in oklab, var(--charcoal) 85%, transparent), color-mix(in oklab, var(--onyx) 98%, transparent))",
+                              }}
+                            >
+                              <div className="pointer-events-none absolute inset-1.5 rounded-lg border border-gold/25" />
+                              <span className="font-display italic text-[8px] tracking-[0.22em] uppercase text-gold/70 mb-1">
+                                LAVOA
+                              </span>
+                              {activeCat.id.includes("shisha") ? (
+                                <svg
+                                  viewBox="0 0 24 24"
+                                  fill="none"
+                                  stroke="currentColor"
+                                  strokeWidth="1.5"
+                                  strokeLinecap="round"
+                                  strokeLinejoin="round"
+                                  className="h-6 w-6 text-gold/85 mb-1 shrink-0"
+                                  aria-hidden="true"
+                                >
+                                  <path d="M10 3h4l-1 3h-2l-1-3z" />
+                                  <path d="M12 6v4" />
+                                  <path d="M9.5 10h5" />
+                                  <path d="M12 10c-2.5 2-4 4.2-4 6.5A4 4 0 0 0 12 20.5a4 4 0 0 0 4-4c0-2.3-1.5-4.5-4-6.5z" />
+                                  <path d="M8.5 20.5h7" />
+                                  <path d="M14.5 13.5c2 0 3.5 1 3.5 2.5s-1 2.5 1.5 3.5" />
+                                </svg>
+                              ) : (
+                                <div className="flex items-center gap-1.5 mb-1">
+                                  <span className="h-px w-3 bg-gold/50" />
+                                  <span className="h-1 w-1 rotate-45 bg-gold/80" />
+                                  <span className="h-px w-3 bg-gold/50" />
+                                </div>
+                              )}
+                              <span
+                                className="text-[11px] sm:text-xs font-bold leading-snug line-clamp-2 px-1"
+                                style={{ color: "var(--champagne)" }}
+                              >
+                                {name}
+                              </span>
+                            </div>
+                          )}
+                          <div className="pointer-events-none absolute inset-0 ring-1 ring-inset ring-white/5 rounded-xl" />
+                        </div>
+
+                        {/* Content */}
+                        <div className="flex-1 min-w-0 flex flex-col">
+                          <div className="flex items-start justify-between gap-3">
+                            <h3 className="text-base sm:text-lg font-bold text-foreground leading-tight flex-1">
+                              {name}
+                            </h3>
+                            <div
+                              className="shrink-0 rounded-full border border-gold/50 px-2.5 py-0.5"
+                              style={{ backgroundColor: "color-mix(in oklab, var(--onyx) 85%, transparent)" }}
+                            >
+                              <span
+                                className="font-display font-bold text-sm tabular-nums"
+                                style={{ color: "var(--champagne)" }}
+                              >
+                                S.R {formatHalalas(item.base_price_halalas)}
+                              </span>
+                            </div>
+                          </div>
+                          {desc && (
+                            <p className="mt-2 text-xs sm:text-sm text-muted-foreground leading-relaxed line-clamp-2">
+                              {desc}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Order Action Footer */}
+                      <div className="relative mt-4 pt-3 flex items-center justify-between border-t border-gold/20">
+                        <span className="text-[11px] font-medium text-muted-foreground/80">
+                          {isAr ? "إضافة إلى طلبك" : "Add to order"}
+                        </span>
+
+                        {qty === 0 ? (
+                          <button
+                            type="button"
+                            onClick={() => addItem(item)}
+                            className="inline-flex items-center gap-1.5 rounded-full border border-gold/40 bg-gold/15 px-3 py-1 text-xs font-bold text-gold transition-all hover:bg-gold hover:text-black hover:shadow-gold hover:scale-105 active:scale-95"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                            <span>{isAr ? "أضف" : "Add"}</span>
+                          </button>
+                        ) : (
+                          <div className="inline-flex items-center gap-2 rounded-full border border-gold/60 bg-onyx px-2 py-0.5 shadow-gold">
+                            <button
+                              type="button"
+                              onClick={() => decrement(item.id)}
+                              className="grid h-6 w-6 place-items-center rounded-full text-gold hover:bg-gold/20 transition-colors"
+                              aria-label="Decrease quantity"
+                            >
+                              <Minus className="h-3 w-3" />
+                            </button>
+                            <span className="w-5 text-center text-xs font-black tabular-nums text-champagne">
+                              {qty}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => addItem(item)}
+                              className="grid h-6 w-6 place-items-center rounded-full text-gold hover:bg-gold/20 transition-colors"
+                              aria-label="Increase quantity"
+                            >
+                              <Plus className="h-3 w-3" />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </motion.article>
+                  );
+                })}
+              </motion.div>
+            </AnimatePresence>
+          ) : null}
         </div>
       </section>
 
@@ -461,7 +548,7 @@ function IndexContent() {
                 </div>
               </div>
               <span className="font-display text-lg font-black tabular-nums">
-                {totalPrice.toFixed(2)} ر.س
+                {formatHalalas(totalHalalas)} ر.س
               </span>
             </button>
           </motion.div>
