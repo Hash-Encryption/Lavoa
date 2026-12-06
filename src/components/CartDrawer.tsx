@@ -13,9 +13,8 @@ import {
   Loader2,
   AlertCircle,
   RefreshCw,
-  BellRing,
 } from "lucide-react";
-import { MAX_WAITER_CALLS, useCart } from "@/lib/cart";
+import { useCart } from "@/lib/cart";
 import { formatHalalas, type FoodusSessionItem } from "@/lib/foodus";
 
 type Props = {
@@ -78,32 +77,31 @@ export function CartDrawer({ lang }: Props) {
     sessionNotice,
     confirmedTableNumber,
     dismissNotice,
-    callingWaiter,
-    waiterCallCount,
-    waiterStatus,
-    waiterTableNumber,
-    waiterError,
-    dismissWaiterStatus,
     refreshSession,
     submitOrder,
-    callWaiterForTable,
   } = useCart();
 
   const [tablePromptError, setTablePromptError] = useState(false);
   const isAr = lang === "ar";
-  const remainingWaiterCalls = Math.max(0, MAX_WAITER_CALLS - waiterCallCount);
-  const waiterLimitReached = waiterCallCount >= MAX_WAITER_CALLS;
 
   const activeTable = session?.tableNumber || liveSession?.tableNumber || tableNumber;
 
   // Flatten session items from either liveSession.orders or liveSession.items
-  const billEntries: Array<{ item: FoodusSessionItem; status?: string; key: string }> = [];
+  const billEntries: Array<{
+    item: FoodusSessionItem;
+    status?: string;
+    labelAr?: string;
+    labelEn?: string;
+    key: string;
+  }> = [];
   if (liveSession?.orders && liveSession.orders.length > 0) {
     liveSession.orders.forEach((order, oIdx) => {
       (order.items || []).forEach((item, iIdx) => {
         billEntries.push({
           item,
-          status: item.status || order.status,
+          status: item.readinessStatus || item.status || order.readinessStatus || order.status,
+          labelAr: item.readinessLabelAr || order.readinessLabelAr,
+          labelEn: item.readinessLabelEn || order.readinessLabelEn,
           key: `${order.id || oIdx}-${item.id || iIdx}`,
         });
       });
@@ -112,13 +110,16 @@ export function CartDrawer({ lang }: Props) {
     liveSession.items.forEach((item, idx) => {
       billEntries.push({
         item,
-        status: item.status || liveSession.status,
+        status: item.readinessStatus || item.status || liveSession.status,
+        labelAr: item.readinessLabelAr,
+        labelEn: item.readinessLabelEn,
         key: `${item.id || idx}`,
       });
     });
   }
 
   const grandTotalHalalas =
+    liveSession?.bill?.total_halalas ??
     liveSession?.grandTotalHalalas ??
     liveSession?.grand_total_halalas ??
     liveSession?.totalHalalas ??
@@ -126,6 +127,7 @@ export function CartDrawer({ lang }: Props) {
     billEntries.reduce((sum, entry) => sum + getItemLineHalalas(entry.item), 0);
 
   const vatHalalas =
+    liveSession?.bill?.vat_halalas ??
     liveSession?.vatHalalas ??
     liveSession?.vat_halalas ??
     liveSession?.taxHalalas ??
@@ -133,9 +135,18 @@ export function CartDrawer({ lang }: Props) {
     Math.round((grandTotalHalalas * 15) / 115);
 
   const subtotalHalalas =
+    liveSession?.bill?.subtotal_halalas ??
     liveSession?.subtotalHalalas ??
     liveSession?.subtotal_halalas ??
     grandTotalHalalas - vatHalalas;
+
+  const formattedSubtotal =
+    liveSession?.bill?.formatted_subtotal_sar || `S.R ${formatHalalas(subtotalHalalas)}`;
+  const formattedVat = liveSession?.bill?.formatted_vat_sar || `S.R ${formatHalalas(vatHalalas)}`;
+  const formattedGrandTotal =
+    liveSession?.formattedTotalSpentSar ||
+    liveSession?.bill?.formatted_total_sar ||
+    `S.R ${formatHalalas(grandTotalHalalas)}`;
 
   const handleConfirmOrder = async () => {
     if (items.length === 0 || submitting) return;
@@ -180,16 +191,6 @@ export function CartDrawer({ lang }: Props) {
     window.open(waUrl, "_blank", "noopener,noreferrer");
 
     await submitOrder(resolvedTable);
-  };
-
-  const handleCallWaiter = async () => {
-    if (callingWaiter) return;
-    if (!session?.sessionToken && !tableNumber.trim()) {
-      setTablePromptError(true);
-      return;
-    }
-    setTablePromptError(false);
-    await callWaiterForTable(tableNumber);
   };
 
   return (
@@ -304,80 +305,6 @@ export function CartDrawer({ lang }: Props) {
                 </div>
               )}
 
-              {/* Waiter Call Status Feedback */}
-              {waiterStatus === "limit" && (
-                <div className="flex items-start gap-3 rounded-xl border border-amber-400/40 bg-amber-500/10 p-3.5 text-xs text-amber-100">
-                  <AlertCircle className="h-4 w-4 shrink-0 text-amber-400 mt-0.5" />
-                  <p className="flex-1 leading-relaxed font-medium">
-                    {isAr
-                      ? "تم الوصول للحد الأقصى لاستدعاء النادل (7 مرات) لهذه الجلسة."
-                      : "You have reached the 7-call waiter limit for this session."}
-                  </p>
-                  <button
-                    onClick={dismissWaiterStatus}
-                    className="text-amber-300/70 hover:text-amber-200"
-                    aria-label="Dismiss waiter limit notice"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              )}
-
-              {waiterStatus === "sent" && (
-                <div className="flex items-start gap-3 rounded-xl border border-gold/40 bg-gold/10 p-3.5 text-xs text-champagne">
-                  <BellRing className="h-4 w-4 shrink-0 text-gold mt-0.5" />
-                  <p className="flex-1 leading-relaxed font-medium">
-                    {isAr
-                      ? `تم استدعاء النادل لطاولة ${waiterTableNumber} — سيصلك خلال لحظات (متبقي ${remainingWaiterCalls} من ${MAX_WAITER_CALLS})`
-                      : `Waiter called for Table ${waiterTableNumber} — someone will be right with you (${remainingWaiterCalls} of ${MAX_WAITER_CALLS} calls remaining)`}
-                  </p>
-                  <button
-                    onClick={dismissWaiterStatus}
-                    className="text-gold/70 hover:text-gold"
-                    aria-label="Dismiss waiter notice"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              )}
-
-              {waiterStatus === "duplicate" && (
-                <div className="flex items-start gap-3 rounded-xl border border-gold/30 bg-gold/10 p-3.5 text-xs text-champagne">
-                  <BellRing className="h-4 w-4 shrink-0 text-gold mt-0.5" />
-                  <p className="flex-1 leading-relaxed">
-                    {isAr
-                      ? `تم إرسال طلب استدعاء النادل لطاولة ${waiterTableNumber} — الموظف في طريقه إليك (متبقي ${remainingWaiterCalls} من ${MAX_WAITER_CALLS})`
-                      : `Waiter call active for Table ${waiterTableNumber} — staff is on the way (${remainingWaiterCalls} of ${MAX_WAITER_CALLS} calls remaining)`}
-                  </p>
-                  <button
-                    onClick={dismissWaiterStatus}
-                    className="text-gold/70 hover:text-gold"
-                    aria-label="Dismiss waiter notice"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              )}
-
-              {waiterStatus === "error" && (
-                <div className="flex items-start gap-3 rounded-xl border border-rose-400/40 bg-rose-500/10 p-3.5 text-xs text-rose-200">
-                  <AlertCircle className="h-4 w-4 shrink-0 text-rose-400 mt-0.5" />
-                  <p className="flex-1 leading-relaxed">
-                    {waiterError ||
-                      (isAr
-                        ? "تعذر إرسال طلب استدعاء النادل حالياً."
-                        : "Unable to send waiter call right now.")}
-                  </p>
-                  <button
-                    onClick={dismissWaiterStatus}
-                    className="text-rose-300/70 hover:text-rose-200"
-                    aria-label="Dismiss waiter error"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              )}
-
               {/* Live Running Bill Section (when sessionToken exists) */}
               {session?.sessionToken && (
                 <div className="rounded-xl border border-gold/30 bg-black/50 p-4 space-y-3">
@@ -409,11 +336,14 @@ export function CartDrawer({ lang }: Props) {
                   ) : billEntries.length > 0 ? (
                     <>
                       <div className="space-y-2 max-h-48 overflow-y-auto pe-1">
-                        {billEntries.map(({ item, status, key }) => {
+                        {billEntries.map(({ item, status, labelAr, labelEn, key }) => {
                           const title = isAr
                             ? item.nameAr || item.name || item.nameEn || ""
                             : item.nameEn || item.name || item.nameAr || "";
-                          const lineHalalas = getItemLineHalalas(item);
+                          const lineFormatted =
+                            item.formatted_total_sar || `S.R ${formatHalalas(getItemLineHalalas(item))}`;
+                          const readinessText =
+                            (isAr ? labelAr : labelEn) || translateStatus(status, isAr);
                           return (
                             <div
                               key={key}
@@ -428,12 +358,12 @@ export function CartDrawer({ lang }: Props) {
                                     {item.notes}
                                   </p>
                                 )}
-                                <span className="inline-block mt-0.5 text-[10px] text-gold/80">
-                                  {translateStatus(status, isAr)}
+                                <span className="inline-block mt-1 rounded-full border border-gold/30 bg-gold/10 px-2 py-0.5 text-[10px] font-medium text-gold">
+                                  {readinessText}
                                 </span>
                               </div>
                               <span className="font-display font-bold text-champagne tabular-nums shrink-0">
-                                S.R {formatHalalas(lineHalalas)}
+                                {lineFormatted}
                               </span>
                             </div>
                           );
@@ -443,16 +373,16 @@ export function CartDrawer({ lang }: Props) {
                       <div className="border-t border-gold/20 pt-2.5 space-y-1 text-xs">
                         <div className="flex justify-between text-muted-foreground">
                           <span>{isAr ? "المجموع قبل الضريبة" : "Subtotal"}</span>
-                          <span className="tabular-nums">S.R {formatHalalas(subtotalHalalas)}</span>
+                          <span className="tabular-nums">{formattedSubtotal}</span>
                         </div>
                         <div className="flex justify-between text-muted-foreground">
                           <span>{isAr ? "ضريبة القيمة المضافة (15%)" : "VAT (15%)"}</span>
-                          <span className="tabular-nums">S.R {formatHalalas(vatHalalas)}</span>
+                          <span className="tabular-nums">{formattedVat}</span>
                         </div>
                         <div className="flex justify-between pt-1 text-sm font-bold text-gold">
                           <span>{isAr ? "إجمالي المصروف" : "Total Spent"}</span>
                           <span className="font-display tabular-nums">
-                            S.R {formatHalalas(grandTotalHalalas)}
+                            {formattedGrandTotal}
                           </span>
                         </div>
                       </div>
@@ -570,8 +500,9 @@ export function CartDrawer({ lang }: Props) {
                 </div>
               )}
 
-              {/* Table Number Picker, Notes & Call Waiter */}
-              <div className="mt-4 space-y-4 rounded-xl border border-gold/25 bg-black/40 p-4">
+              {/* Table Number Picker & Notes */}
+              {items.length > 0 && (
+                <div className="mt-4 space-y-4 rounded-xl border border-gold/25 bg-black/40 p-4">
                 {!session?.sessionToken ? (
                   <div className="space-y-1.5">
                     <label
@@ -637,7 +568,6 @@ export function CartDrawer({ lang }: Props) {
                   </div>
                 )}
 
-                {items.length > 0 && (
                   <div className="space-y-1 pt-1">
                     <label className="text-xs text-muted-foreground">
                       {isAr ? "ملاحظات إضافية (اختياري)" : "Special Requests (Optional)"}
@@ -654,35 +584,8 @@ export function CartDrawer({ lang }: Props) {
                       className="w-full rounded-lg border border-gold/30 bg-onyx/80 px-3 py-2.5 text-[16px] text-foreground placeholder:text-muted-foreground/50 focus:border-gold focus:outline-none resize-none"
                     />
                   </div>
-                )}
-
-                {/* Call Waiter Button */}
-                <button
-                  type="button"
-                  disabled={callingWaiter || waiterLimitReached}
-                  onClick={handleCallWaiter}
-                  className="w-full flex items-center justify-center gap-2 rounded-full border border-gold/40 bg-gold/10 py-2.5 px-4 text-xs sm:text-sm font-bold text-gold transition-all hover:bg-gold/20 hover:border-gold disabled:opacity-50 disabled:pointer-events-none"
-                >
-                  {callingWaiter ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <BellRing className="h-4 w-4" />
-                  )}
-                  <span>
-                    {waiterLimitReached
-                      ? isAr
-                        ? "تم الوصول للحد الأقصى (7/7)"
-                        : "Waiter Call Limit Reached (7/7)"
-                      : callingWaiter
-                        ? isAr
-                          ? "جاري استدعاء النادل..."
-                          : "Calling waiter..."
-                        : isAr
-                          ? `استدعاء النادل (${waiterCallCount}/${MAX_WAITER_CALLS})`
-                          : `Call Waiter (${waiterCallCount}/${MAX_WAITER_CALLS})`}
-                  </span>
-                </button>
-              </div>
+                </div>
+              )}
             </div>
 
             {/* Footer Summary & Checkout (No Online Payment — Pay with Staff) */}

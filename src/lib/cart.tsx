@@ -56,9 +56,12 @@ type CartContextType = {
   confirmedTableNumber: string | null;
   callingWaiter: boolean;
   waiterCallCount: number;
+  waiterCallsRemaining: number;
+  waiterMaxCalls: number;
   waiterStatus: WaiterCallStatus;
   waiterTableNumber: string | null;
   waiterError: string | null;
+  waiterErrorAr: string | null;
   setIsOpen: (open: boolean) => void;
   setTableNumber: (table: string) => void;
   setNotes: (notes: string) => void;
@@ -103,9 +106,12 @@ export function CartProvider({ children }: { children: ReactNode }) {
   const [confirmedTableNumber, setConfirmedTableNumber] = useState<string | null>(null);
   const [callingWaiter, setCallingWaiter] = useState(false);
   const [waiterCallCount, setWaiterCallCount] = useState(0);
+  const [waiterCallsRemaining, setWaiterCallsRemaining] = useState(MAX_WAITER_CALLS);
+  const [waiterMaxCalls, setWaiterMaxCalls] = useState(MAX_WAITER_CALLS);
   const [waiterStatus, setWaiterStatus] = useState<WaiterCallStatus>("idle");
   const [waiterTableNumber, setWaiterTableNumber] = useState<string | null>(null);
   const [waiterError, setWaiterError] = useState<string | null>(null);
+  const [waiterErrorAr, setWaiterErrorAr] = useState<string | null>(null);
   const [isLoaded, setIsLoaded] = useState(false);
 
   const handleSessionExpired = useCallback(() => {
@@ -120,7 +126,11 @@ export function CartProvider({ children }: { children: ReactNode }) {
     setTableNumber("");
     setConfirmedTableNumber(null);
     setWaiterCallCount(0);
+    setWaiterCallsRemaining(MAX_WAITER_CALLS);
+    setWaiterMaxCalls(MAX_WAITER_CALLS);
     setWaiterStatus("idle");
+    setWaiterError(null);
+    setWaiterErrorAr(null);
     setSessionNotice("expired");
   }, []);
 
@@ -257,7 +267,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const addItem = useCallback((product: FoodusProduct, modifierOptionIds?: string[]) => {
-    if (product.isAvailable === false || product.soldOut === true) return;
+    if (product.isAvailable === false || product.is_available === false || product.soldOut === true) return;
     const id = makeCartItemId(product.id, modifierOptionIds);
     setItems((prev) => {
       const existing = prev.find((i) => i.id === id);
@@ -321,6 +331,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
   const dismissWaiterStatus = useCallback(() => {
     setWaiterStatus("idle");
     setWaiterError(null);
+    setWaiterErrorAr(null);
     setWaiterTableNumber(null);
   }, []);
 
@@ -390,10 +401,10 @@ export function CartProvider({ children }: { children: ReactNode }) {
   );
 
   const callWaiterForTable = useCallback(
-    async (selectedTable?: string, note?: string): Promise<boolean> => {
+    async (selectedTable?: string): Promise<boolean> => {
       if (callingWaiter) return false;
 
-      if (waiterCallCount >= MAX_WAITER_CALLS) {
+      if (waiterCallsRemaining <= 0) {
         setWaiterStatus("limit");
         return false;
       }
@@ -405,28 +416,49 @@ export function CartProvider({ children }: { children: ReactNode }) {
 
       setCallingWaiter(true);
       setWaiterError(null);
+      setWaiterErrorAr(null);
       setWaiterStatus("idle");
 
       try {
-        await callFoodusWaiter({
+        const res = await callFoodusWaiter({
           tableNumber: resolvedTable,
           sessionToken: session?.sessionToken,
-          note,
         });
-        setWaiterCallCount((c) => Math.min(c + 1, MAX_WAITER_CALLS));
-        setWaiterTableNumber(resolvedTable);
+
+        if (res.sessionToken) {
+          const nextSession: StoredTableSession = {
+            sessionToken: res.sessionToken,
+            tableNumber: res.tableNumber || resolvedTable,
+            expiresAt: res.expiresAt,
+          };
+          saveStoredSession(nextSession);
+          setSession(nextSession);
+          setTableNumber(nextSession.tableNumber);
+        }
+
+        const max = res.maxCalls ?? MAX_WAITER_CALLS;
+        const nextCount =
+          typeof res.callsUsed === "number"
+            ? res.callsUsed
+            : typeof res.callsRemaining === "number"
+              ? Math.max(0, max - res.callsRemaining)
+              : Math.min(waiterCallCount + 1, max);
+        const remaining =
+          typeof res.callsRemaining === "number" ? res.callsRemaining : Math.max(0, max - nextCount);
+
+        setWaiterMaxCalls(max);
+        setWaiterCallCount(nextCount);
+        setWaiterCallsRemaining(remaining);
+        setWaiterTableNumber(res.tableNumber || resolvedTable);
         setWaiterStatus("sent");
         return true;
       } catch (err) {
         if (err instanceof FoodusApiError) {
-          if (err.status === 409) {
-            setWaiterCallCount((c) => Math.min(c + 1, MAX_WAITER_CALLS));
-            setWaiterTableNumber(resolvedTable);
-            setWaiterStatus("duplicate");
-            return true;
-          }
-          if (err.status === 429 || err.code?.toUpperCase().includes("LIMIT")) {
-            setWaiterCallCount(MAX_WAITER_CALLS);
+          if (err.status === 429 || err.code === "WAIT_CALL_LIMIT_REACHED") {
+            setWaiterCallCount(waiterMaxCalls);
+            setWaiterCallsRemaining(0);
+            setWaiterError(err.message);
+            setWaiterErrorAr(err.errorAr || null);
             setWaiterStatus("limit");
             return false;
           }
@@ -435,6 +467,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
             return false;
           }
           setWaiterError(err.message);
+          setWaiterErrorAr(err.errorAr || null);
         } else {
           setWaiterError("Failed to call waiter");
         }
@@ -444,7 +477,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
         setCallingWaiter(false);
       }
     },
-    [callingWaiter, waiterCallCount, session, tableNumber, handleSessionExpired]
+    [callingWaiter, waiterCallsRemaining, waiterCallCount, waiterMaxCalls, session, tableNumber, handleSessionExpired]
   );
 
   const { itemCount, totalHalalas } = useMemo(() => {
@@ -476,9 +509,12 @@ export function CartProvider({ children }: { children: ReactNode }) {
         confirmedTableNumber,
         callingWaiter,
         waiterCallCount,
+        waiterCallsRemaining,
+        waiterMaxCalls,
         waiterStatus,
         waiterTableNumber,
         waiterError,
+        waiterErrorAr,
         setIsOpen,
         setTableNumber,
         setNotes,

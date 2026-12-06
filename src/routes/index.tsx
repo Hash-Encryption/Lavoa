@@ -112,17 +112,18 @@ function IndexContent() {
     setTableNumber,
     callingWaiter,
     waiterCallCount,
+    waiterCallsRemaining,
+    waiterMaxCalls,
     waiterStatus,
-    waiterTableNumber,
     waiterError,
+    waiterErrorAr,
     dismissWaiterStatus,
     callWaiterForTable,
   } = useCart();
 
   const [waiterModalOpen, setWaiterModalOpen] = useState(false);
   const [modalTableInput, setModalTableInput] = useState("");
-  const waiterLimitReached = waiterCallCount >= MAX_WAITER_CALLS;
-  const remainingWaiterCalls = Math.max(0, MAX_WAITER_CALLS - waiterCallCount);
+  const waiterLimitReached = waiterCallsRemaining <= 0;
 
   const loadMenu = useCallback(
     async (silent = false) => {
@@ -238,9 +239,9 @@ function IndexContent() {
         <button
           type="button"
           onClick={handleTopWaiterClick}
-          disabled={callingWaiter}
+          disabled={callingWaiter || waiterLimitReached}
           aria-label={isAr ? "استدعاء النادل" : "Call Waiter"}
-          className={`pointer-events-auto inline-flex items-center gap-1.5 sm:gap-2 rounded-full border px-3.5 sm:px-4 py-2 text-xs sm:text-sm font-bold backdrop-blur-xl transition-all hover:scale-105 active:scale-95 ${
+          className={`pointer-events-auto inline-flex items-center gap-1.5 sm:gap-2 rounded-full border px-3.5 sm:px-4 py-2 text-xs sm:text-sm font-bold backdrop-blur-xl transition-all hover:scale-105 active:scale-95 disabled:opacity-50 disabled:pointer-events-none ${
             waiterLimitReached
               ? "border-amber-400/40 bg-background/80 text-amber-300/80"
               : "border-gold/45 bg-background/85 text-gold shadow-gold hover:border-gold hover:shadow-glow-gold"
@@ -256,7 +257,7 @@ function IndexContent() {
           </span>
           {waiterCallCount > 0 && (
             <span className="font-display text-[11px] text-champagne/90 tabular-nums border-s border-gold/30 ps-1.5">
-              {waiterCallCount}/{MAX_WAITER_CALLS}
+              {waiterCallCount}/{waiterMaxCalls}
             </span>
           )}
         </button>
@@ -313,20 +314,15 @@ function IndexContent() {
               <p className="flex-1 leading-relaxed">
                 {waiterStatus === "limit"
                   ? isAr
-                    ? "تم الوصول للحد الأقصى لاستدعاء النادل (7 مرات) لهذه الجلسة."
-                    : "You have reached the 7-call waiter limit for this session."
+                    ? waiterErrorAr || "تم الوصول للحد الأقصى لاستدعاء النادل (7 مرات) لهذه الجلسة."
+                    : waiterError || "You have reached the 7-call waiter limit for this session."
                   : waiterStatus === "sent"
                     ? isAr
-                      ? `تم استدعاء النادل لطاولة ${waiterTableNumber} — سيصلك خلال لحظات (متبقي ${remainingWaiterCalls} من ${MAX_WAITER_CALLS})`
-                      : `Waiter called for Table ${waiterTableNumber} — someone will be right with you (${remainingWaiterCalls} of ${MAX_WAITER_CALLS} calls remaining)`
-                    : waiterStatus === "duplicate"
-                      ? isAr
-                        ? `تم إرسال طلب استدعاء النادل لطاولة ${waiterTableNumber} — الموظف في طريقه إليك (متبقي ${remainingWaiterCalls} من ${MAX_WAITER_CALLS})`
-                        : `Waiter call active for Table ${waiterTableNumber} — staff is on the way (${remainingWaiterCalls} of ${MAX_WAITER_CALLS} calls remaining)`
-                      : waiterError ||
-                        (isAr
-                          ? "تعذر إرسال طلب استدعاء النادل حالياً."
-                          : "Unable to send waiter call right now.")}
+                      ? `تم استدعاء النادل ✓ (متبقي ${waiterCallsRemaining} من ${waiterMaxCalls})`
+                      : `Waiter called ✓ (${waiterCallsRemaining} of ${waiterMaxCalls} left)`
+                    : isAr
+                      ? waiterErrorAr || "تعذر إرسال طلب استدعاء النادل حالياً."
+                      : waiterError || "Unable to send waiter call right now."}
               </p>
               <button
                 type="button"
@@ -701,7 +697,7 @@ function IndexContent() {
                       {/* Order Action Footer */}
                       <div className="relative mt-4 pt-3 flex items-center justify-between border-t border-gold/20">
                         <span className="text-[11px] font-medium text-muted-foreground/80">
-                          {item.isAvailable === false || item.soldOut === true
+                          {item.isAvailable === false || item.is_available === false || item.soldOut === true
                             ? isAr
                               ? "غير متوفر حالياً"
                               : "Currently unavailable"
@@ -710,7 +706,7 @@ function IndexContent() {
                               : "Add to order"}
                         </span>
 
-                        {item.isAvailable === false || item.soldOut === true ? (
+                        {item.isAvailable === false || item.is_available === false || item.soldOut === true ? (
                           <span className="inline-flex items-center rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs font-bold text-muted-foreground cursor-not-allowed">
                             {isAr ? "نفد" : "Sold Out"}
                           </span>

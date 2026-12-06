@@ -58,6 +58,7 @@ export type FoodusProduct = {
   formatted_sar?: string;
   modifierGroupIds?: string[];
   isAvailable?: boolean;
+  is_available?: boolean;
   soldOut?: boolean;
 };
 
@@ -130,18 +131,35 @@ export type FoodusSessionItem = {
   lineTotalHalalas?: number;
   line_total_halalas?: number;
   total_halalas?: number;
+  formatted_total_sar?: string;
   status?: string;
+  readinessStatus?: string;
+  readinessLabelAr?: string;
+  readinessLabelEn?: string;
   notes?: string | null;
 };
 
 export type FoodusSessionOrder = {
   id: string;
   status?: string;
+  readinessStatus?: string;
+  readinessLabelAr?: string;
+  readinessLabelEn?: string;
   createdAt?: string;
   created_at?: string;
   items?: FoodusSessionItem[];
   totalHalalas?: number;
   total_halalas?: number;
+  formatted_total_sar?: string;
+};
+
+export type FoodusSessionBill = {
+  subtotal_halalas?: number;
+  vat_halalas?: number;
+  total_halalas?: number;
+  formatted_subtotal_sar?: string;
+  formatted_vat_sar?: string;
+  formatted_total_sar?: string;
 };
 
 export type FoodusSessionResponse = {
@@ -150,6 +168,8 @@ export type FoodusSessionResponse = {
   expiresAt?: string;
   status?: string;
   vatRatePercent?: number;
+  formattedTotalSpentSar?: string;
+  bill?: FoodusSessionBill;
   subtotalHalalas?: number;
   subtotal_halalas?: number;
   vatHalalas?: number;
@@ -162,6 +182,15 @@ export type FoodusSessionResponse = {
   grand_total_halalas?: number;
   items?: FoodusSessionItem[];
   orders?: FoodusSessionOrder[];
+};
+
+export type FoodusServiceCallResponse = {
+  sessionToken?: string;
+  tableNumber?: string;
+  expiresAt?: string;
+  callsRemaining?: number;
+  maxCalls?: number;
+  callsUsed?: number;
 };
 
 export class FoodusApiError extends Error {
@@ -327,8 +356,7 @@ export async function fetchFoodusSession(sessionToken: string): Promise<FoodusSe
 export async function callFoodusWaiter(params: {
   tableNumber: string;
   sessionToken?: string;
-  note?: string;
-}): Promise<void> {
+}): Promise<FoodusServiceCallResponse> {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
   };
@@ -336,19 +364,18 @@ export async function callFoodusWaiter(params: {
     headers.Authorization = `Bearer ${params.sessionToken}`;
   }
 
-  const res = await fetch(`${FOODUS_API_BASE}/api/public/tables/service-call`, {
+  const res = await fetch(`${FOODUS_API_BASE}/api/public/headless/${FOODUS_SLUG}/service-call`, {
     method: "POST",
     cache: "no-store",
-    credentials: "include",
     headers,
     body: JSON.stringify({
-      slug: FOODUS_SLUG,
-      tableNumber: params.tableNumber,
       callType: "call_waiter",
-      ...(params.note?.trim() ? { note: params.note.trim() } : {}),
+      tableNumber: params.tableNumber,
+      ...(params.sessionToken ? { sessionToken: params.sessionToken } : {}),
     }),
   });
   if (!res.ok) {
     throw await parseErrorResponse(res);
   }
+  return (await res.json()) as FoodusServiceCallResponse;
 }
