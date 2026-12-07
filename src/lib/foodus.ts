@@ -184,6 +184,8 @@ export type FoodusSessionResponse = {
   orders?: FoodusSessionOrder[];
 };
 
+export type FoodusServiceCallType = "call_waiter" | "request_bill";
+
 export type FoodusServiceCallResponse = {
   sessionToken?: string;
   tableNumber?: string;
@@ -191,6 +193,9 @@ export type FoodusServiceCallResponse = {
   callsRemaining?: number;
   maxCalls?: number;
   callsUsed?: number;
+  callType?: FoodusServiceCallType;
+  status?: string;
+  acknowledged?: boolean;
 };
 
 export class FoodusApiError extends Error {
@@ -356,6 +361,37 @@ export async function fetchFoodusSession(sessionToken: string): Promise<FoodusSe
 export async function callFoodusWaiter(params: {
   tableNumber: string;
   sessionToken?: string;
+  callType?: FoodusServiceCallType;
+  note?: string;
+}): Promise<FoodusServiceCallResponse> {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+  };
+  if (params.sessionToken) {
+    headers.Authorization = `Bearer ${params.sessionToken}`;
+  }
+
+  const trimmedNote = params.note?.trim();
+  const res = await fetch(`${FOODUS_API_BASE}/api/public/headless/${FOODUS_SLUG}/service-call`, {
+    method: "POST",
+    cache: "no-store",
+    headers,
+    body: JSON.stringify({
+      callType: params.callType ?? "call_waiter",
+      tableNumber: params.tableNumber,
+      ...(trimmedNote ? { note: trimmedNote } : {}),
+      ...(params.sessionToken ? { sessionToken: params.sessionToken } : {}),
+    }),
+  });
+  if (!res.ok) {
+    throw await parseErrorResponse(res);
+  }
+  return (await res.json()) as FoodusServiceCallResponse;
+}
+
+export async function cancelFoodusServiceCall(params: {
+  sessionToken?: string;
+  tableNumber?: string;
 }): Promise<FoodusServiceCallResponse> {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
@@ -365,12 +401,11 @@ export async function callFoodusWaiter(params: {
   }
 
   const res = await fetch(`${FOODUS_API_BASE}/api/public/headless/${FOODUS_SLUG}/service-call`, {
-    method: "POST",
+    method: "DELETE",
     cache: "no-store",
     headers,
     body: JSON.stringify({
-      callType: "call_waiter",
-      tableNumber: params.tableNumber,
+      ...(params.tableNumber ? { tableNumber: params.tableNumber } : {}),
       ...(params.sessionToken ? { sessionToken: params.sessionToken } : {}),
     }),
   });

@@ -14,6 +14,8 @@ import {
   WifiOff,
   RefreshCw,
   BellRing,
+  Check,
+  Receipt,
   X,
 } from "lucide-react";
 import heroImg from "@/assets/hero-lounge.jpg";
@@ -23,6 +25,7 @@ import {
   formatHalalasCompact,
   type FoodusCategory,
   type FoodusProduct,
+  type FoodusServiceCallType,
 } from "@/lib/foodus";
 import { CartProvider, MAX_WAITER_CALLS, useCart } from "@/lib/cart";
 import { CartDrawer } from "@/components/CartDrawer";
@@ -106,11 +109,12 @@ function IndexContent() {
     getItemQty,
     setTables,
     syncMenuProducts,
-    tables,
     session,
     tableNumber,
     setTableNumber,
     callingWaiter,
+    cancellingWaiter,
+    activeServiceCall,
     waiterCallCount,
     waiterCallsRemaining,
     waiterMaxCalls,
@@ -119,11 +123,18 @@ function IndexContent() {
     waiterErrorAr,
     dismissWaiterStatus,
     callWaiterForTable,
+    cancelWaiterCall,
   } = useCart();
 
   const [waiterModalOpen, setWaiterModalOpen] = useState(false);
   const [modalTableInput, setModalTableInput] = useState("");
+  const [serviceCallType, setServiceCallType] = useState<FoodusServiceCallType>("call_waiter");
+  const [serviceNote, setServiceNote] = useState("");
   const waiterLimitReached = waiterCallsRemaining <= 0;
+  const hasActiveSession = Boolean(session?.sessionToken) || Boolean(
+    typeof window !== "undefined" && new URLSearchParams(window.location.search).get("table")?.trim()
+  );
+  const activeSessionTable = (session?.tableNumber || tableNumber).trim();
 
   const loadMenu = useCallback(
     async (silent = false) => {
@@ -193,26 +204,25 @@ function IndexContent() {
 
   const toggleLang = () => setLang((l) => (l === "ar" ? "en" : "ar"));
 
-  const handleTopWaiterClick = async () => {
-    if (waiterLimitReached) {
-      await callWaiterForTable();
-      return;
+  const handleTopWaiterClick = () => {
+    if (!hasActiveSession) {
+      setModalTableInput(tableNumber.trim());
     }
-    const activeTbl = (session?.tableNumber || tableNumber).trim();
-    if (!activeTbl) {
-      setModalTableInput("");
-      setWaiterModalOpen(true);
-      return;
-    }
-    await callWaiterForTable(activeTbl);
+    setWaiterModalOpen(true);
   };
 
-  const handleConfirmWaiterTable = async () => {
-    const picked = modalTableInput.trim();
+  const handleSubmitServiceCall = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const picked = hasActiveSession ? activeSessionTable : modalTableInput.trim();
     if (!picked) return;
-    setTableNumber(picked);
-    setWaiterModalOpen(false);
-    await callWaiterForTable(picked);
+    if (!hasActiveSession) {
+      setTableNumber(picked);
+    }
+    const ok = await callWaiterForTable(picked, serviceNote, serviceCallType);
+    if (ok) {
+      setServiceNote("");
+      setWaiterModalOpen(false);
+    }
   };
 
   return (
@@ -239,7 +249,7 @@ function IndexContent() {
         <button
           type="button"
           onClick={handleTopWaiterClick}
-          disabled={callingWaiter || waiterLimitReached}
+          disabled={callingWaiter}
           aria-label={isAr ? "استدعاء النادل" : "Call Waiter"}
           className={`pointer-events-auto inline-flex items-center gap-1.5 sm:gap-2 rounded-full border px-3.5 sm:px-4 py-2 text-xs sm:text-sm font-bold backdrop-blur-xl transition-all hover:scale-105 active:scale-95 disabled:opacity-50 disabled:pointer-events-none ${
             waiterLimitReached
@@ -337,77 +347,245 @@ function IndexContent() {
         )}
       </AnimatePresence>
 
-      {/* Lightweight Table Picker Modal for Top-Bar Call Waiter */}
+      {/* Apple-Style Frosted-Glass Table Service Sheet */}
       <AnimatePresence>
         {waiterModalOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center px-4">
+          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               onClick={() => setWaiterModalOpen(false)}
-              className="absolute inset-0 bg-black/80 backdrop-blur-md"
+              className="absolute inset-0 bg-black/75 backdrop-blur-md"
             />
             <motion.div
-              initial={{ opacity: 0, scale: 0.95, y: 12 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.95, y: 12 }}
-              className="relative w-full max-w-sm rounded-2xl border border-gold/30 bg-[#0d0d11]/95 p-6 shadow-2xl backdrop-blur-2xl space-y-4"
+              initial={{ opacity: 0, y: 40, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 40, scale: 0.98 }}
+              transition={{ type: "spring", damping: 28, stiffness: 320 }}
+              className="relative w-full max-w-md rounded-t-3xl sm:rounded-3xl border border-[#D4AF37]/30 bg-[#0d0d11]/92 p-5 sm:p-6 shadow-2xl backdrop-blur-2xl text-[#F7F4EC] space-y-4 max-h-[90vh] overflow-y-auto"
             >
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <BellRing className="h-5 w-5 text-gold" />
-                  <h3 className="text-base font-bold text-champagne">
-                    {isAr ? "استدعاء النادل" : "Call Waiter"}
-                  </h3>
+              {/* Mobile drag handle */}
+              <div className="sm:hidden mx-auto -mt-1 mb-2 h-1 w-10 rounded-full bg-[#D4AF37]/35" />
+
+              {/* 1. Header */}
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl border border-[#D4AF37]/35 bg-[#D4AF37]/12 text-[#E5C158] shadow-gold">
+                    <BellRing className="h-5 w-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="text-base font-bold text-[#F7F4EC] leading-tight">
+                      {isAr ? "خدمة الطاولة" : "Table Service"}
+                    </h3>
+                    {session?.sessionToken && activeSessionTable && (
+                      <span className="mt-1 inline-flex items-center rounded-full border border-[#D4AF37]/35 bg-[#D4AF37]/10 px-2.5 py-0.5 text-[11px] font-semibold text-[#E5C158]">
+                        {isAr ? `طاولة ${activeSessionTable}` : `Table ${activeSessionTable}`}
+                      </span>
+                    )}
+                  </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => setWaiterModalOpen(false)}
-                  className="grid h-8 w-8 place-items-center rounded-full border border-gold/20 text-muted-foreground hover:text-gold"
+                  aria-label={isAr ? "إغلاق" : "Close"}
+                  className="grid min-h-[44px] min-w-[44px] place-items-center rounded-full border border-[#D4AF37]/25 bg-white/[0.03] text-[#F7F4EC]/70 transition-all hover:border-[#D4AF37]/60 hover:text-[#E5C158] active:scale-[0.97]"
                 >
                   <X className="h-4 w-4" />
                 </button>
               </div>
-              <p className="text-xs text-muted-foreground">
-                {isAr
-                  ? "اختر رقم طاولتك وسنحفظه لجلستك الحالية."
-                  : "Select your table number and we'll keep it for your session."}
-              </p>
-              {tables.length > 0 ? (
-                <select
-                  value={modalTableInput}
-                  onChange={(e) => setModalTableInput(e.target.value)}
-                  className="w-full rounded-lg border border-gold/30 bg-onyx/90 px-3 py-2.5 text-[16px] text-foreground focus:border-gold focus:outline-none"
+
+              {/* 2. Active Call Strip */}
+              {activeServiceCall && (
+                <div className="flex items-center justify-between gap-3 rounded-2xl border border-[#D4AF37]/35 bg-[#D4AF37]/10 px-3.5 py-2.5">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="h-2 w-2 shrink-0 rounded-full bg-[#E5C158] animate-pulse" />
+                    <span className="text-xs font-semibold text-[#E5C158] truncate">
+                      {activeServiceCall.status === "acknowledged"
+                        ? isAr
+                          ? "النادل في طريقه إليك"
+                          : "Waiter acknowledged — on the way"
+                        : isAr
+                          ? "تم إرسال النداء"
+                          : "Waiter call active"}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void cancelWaiterCall()}
+                    disabled={cancellingWaiter}
+                    className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border border-rose-400/35 bg-rose-500/10 px-3 text-xs font-bold text-rose-200 transition-all hover:bg-rose-500/20 active:scale-[0.97] disabled:opacity-50"
+                  >
+                    {cancellingWaiter && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                    <span>{isAr ? "إلغاء" : "Cancel"}</span>
+                  </button>
+                </div>
+              )}
+
+              {/* 3. Two Side-by-Side Choice Cards (Left: Request Bill, Right: Call Waiter) */}
+              <div dir="ltr" className="grid grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  onClick={() => setServiceCallType("request_bill")}
+                  dir={isAr ? "rtl" : "ltr"}
+                  className={`relative flex min-h-[104px] flex-col items-start justify-between rounded-2xl border p-3.5 text-start transition-all active:scale-[0.97] ${
+                    serviceCallType === "request_bill"
+                      ? "border-[#D4AF37] ring-1 ring-[#D4AF37]/60 bg-[#D4AF37]/12 shadow-gold"
+                      : "border-[#D4AF37]/20 bg-white/[0.03] hover:border-[#D4AF37]/45"
+                  }`}
                 >
-                  <option value="">
-                    {isAr ? "— اختر رقم طاولتك —" : "— Select your table —"}
-                  </option>
-                  {tables.map((tbl) => (
-                    <option key={tbl.table_number} value={tbl.table_number}>
-                      {isAr
-                        ? tbl.labelAr || `طاولة ${tbl.table_number}`
-                        : tbl.labelEn || `Table ${tbl.table_number}`}
-                    </option>
-                  ))}
-                </select>
-              ) : (
+                  <div className="flex w-full items-center justify-between">
+                    <div
+                      className={`grid h-9 w-9 place-items-center rounded-xl border ${
+                        serviceCallType === "request_bill"
+                          ? "border-[#D4AF37]/50 bg-[#D4AF37]/20 text-[#E5C158]"
+                          : "border-white/10 bg-white/[0.04] text-[#F7F4EC]/75"
+                      }`}
+                    >
+                      <Receipt className="h-4 w-4" />
+                    </div>
+                    {serviceCallType === "request_bill" && (
+                      <span className="grid h-5 w-5 place-items-center rounded-full bg-[#D4AF37] text-[#0d0d11]">
+                        <Check className="h-3 w-3 stroke-[3]" />
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-2.5">
+                    <p className="text-sm font-bold text-[#F7F4EC]">
+                      {isAr ? "طلب الحساب" : "Request Bill"}
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-[#F7F4EC]/65">
+                      {isAr ? "كاش أو شبكة مدى" : "Cash or Mada card"}
+                    </p>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setServiceCallType("call_waiter")}
+                  dir={isAr ? "rtl" : "ltr"}
+                  className={`relative flex min-h-[104px] flex-col items-start justify-between rounded-2xl border p-3.5 text-start transition-all active:scale-[0.97] ${
+                    serviceCallType === "call_waiter"
+                      ? "border-[#D4AF37] ring-1 ring-[#D4AF37]/60 bg-[#D4AF37]/12 shadow-gold"
+                      : "border-[#D4AF37]/20 bg-white/[0.03] hover:border-[#D4AF37]/45"
+                  }`}
+                >
+                  <div className="flex w-full items-center justify-between">
+                    <div
+                      className={`grid h-9 w-9 place-items-center rounded-xl border ${
+                        serviceCallType === "call_waiter"
+                          ? "border-[#D4AF37]/50 bg-[#D4AF37]/20 text-[#E5C158]"
+                          : "border-white/10 bg-white/[0.04] text-[#F7F4EC]/75"
+                      }`}
+                    >
+                      <BellRing className="h-4 w-4" />
+                    </div>
+                    {serviceCallType === "call_waiter" && (
+                      <span className="grid h-5 w-5 place-items-center rounded-full bg-[#D4AF37] text-[#0d0d11]">
+                        <Check className="h-3 w-3 stroke-[3]" />
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-2.5">
+                    <p className="text-sm font-bold text-[#F7F4EC]">
+                      {isAr ? "نداء النادل" : "Call Waiter"}
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-[#F7F4EC]/65">
+                      {isAr ? "لأي سبب كان" : "For any reason whatsoever"}
+                    </p>
+                  </div>
+                </button>
+              </div>
+
+              {/* 4. Editorial Description Box */}
+              <div className="rounded-2xl border border-[#D4AF37]/25 bg-[#D4AF37]/[0.07] px-4 py-3 text-xs leading-relaxed text-[#E5C158]/95">
+                {serviceCallType === "request_bill"
+                  ? isAr
+                    ? "سيحضر لك النادل الفاتورة وجهاز الدفع إلى طاولتك مباشرة (كاش أو مدى)."
+                    : "Your waiter will bring the bill & payment terminal directly to your table (Cash or Mada)."
+                  : isAr
+                    ? "اضغط نداء النادل لأي سبب كان — سواءً لتغيير الفحم، طلب ماء، مناديل، تعديل طلبك، أو أي مساعدة أخرى."
+                    : "Tap Call Waiter for any reason whatsoever — charcoal/coal change, water, napkins, order help, or anything else."}
+              </div>
+
+              {/* 5. Table Number (if no active session), Note & Submit */}
+              <form onSubmit={handleSubmitServiceCall} className="space-y-3">
+                {!hasActiveSession && (
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-semibold text-[#E5C158]/90">
+                      {isAr ? "رقم الطاولة" : "Table Number"}
+                    </label>
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      min={1}
+                      required
+                      value={modalTableInput}
+                      onChange={(e) => setModalTableInput(e.target.value)}
+                      placeholder={isAr ? "أدخل رقم الطاولة (مثال: 5)" : "Enter table number (e.g. 5)"}
+                      className="min-h-[44px] w-full rounded-xl border border-[#D4AF37]/30 bg-white/[0.04] px-3.5 py-2.5 text-[16px] text-[#F7F4EC] placeholder:text-[#F7F4EC]/40 focus:border-[#D4AF37] focus:outline-none"
+                    />
+                  </div>
+                )}
+
                 <input
                   type="text"
-                  value={modalTableInput}
-                  onChange={(e) => setModalTableInput(e.target.value)}
-                  placeholder={isAr ? "أدخل رقم الطاولة (1-25)" : "Enter table number (1-25)"}
-                  className="w-full rounded-lg border border-gold/30 bg-onyx/90 px-3 py-2.5 text-[16px] text-foreground focus:border-gold focus:outline-none"
+                  maxLength={140}
+                  value={serviceNote}
+                  onChange={(e) => setServiceNote(e.target.value)}
+                  placeholder={
+                    isAr
+                      ? "ملاحظة اختيارية — مثال: فحم، ماء، دفع شبكة..."
+                      : "Optional note — e.g. coal, water, card payment..."
+                  }
+                  className="min-h-[44px] w-full rounded-xl border border-[#D4AF37]/25 bg-white/[0.04] px-3.5 py-2.5 text-[15px] text-[#F7F4EC] placeholder:text-[#F7F4EC]/40 focus:border-[#D4AF37] focus:outline-none"
                 />
-              )}
-              <button
-                type="button"
-                disabled={!modalTableInput.trim() || callingWaiter}
-                onClick={handleConfirmWaiterTable}
-                className="w-full rounded-full bg-gold-gradient py-2.5 px-5 text-sm font-bold text-primary-foreground shadow-gold hover:shadow-glow-gold disabled:opacity-50"
-              >
-                {isAr ? "استدعاء النادل الآن" : "Call Waiter Now"}
-              </button>
+
+                {(waiterStatus === "error" || waiterStatus === "limit") && (
+                  <p
+                    className={`rounded-xl border px-3 py-2 text-xs leading-relaxed ${
+                      waiterStatus === "limit"
+                        ? "border-amber-400/35 bg-amber-500/10 text-amber-200"
+                        : "border-rose-400/35 bg-rose-500/10 text-rose-200"
+                    }`}
+                  >
+                    {waiterStatus === "limit"
+                      ? isAr
+                        ? waiterErrorAr || "تم الوصول للحد الأقصى لاستدعاء النادل (7 مرات) لهذه الجلسة."
+                        : waiterError || "You have reached the 7-call waiter limit for this session."
+                      : isAr
+                        ? waiterErrorAr || "تعذر إرسال الطلب حالياً."
+                        : waiterError || "Unable to send request right now."}
+                  </p>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={
+                    callingWaiter ||
+                    waiterLimitReached ||
+                    (!hasActiveSession && !modalTableInput.trim())
+                  }
+                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full bg-gold-gradient py-3 px-5 text-sm font-bold text-primary-foreground shadow-gold transition-all hover:shadow-glow-gold active:scale-[0.97] disabled:opacity-50 disabled:pointer-events-none"
+                >
+                  {callingWaiter && <Loader2 className="h-4 w-4 animate-spin" />}
+                  <span>
+                    {serviceCallType === "request_bill"
+                      ? isAr
+                        ? "إرسال طلب الحساب"
+                        : "Send Bill Request"
+                      : isAr
+                        ? "إرسال نداء النادل الآن"
+                        : "Call Waiter Now"}
+                  </span>
+                </button>
+
+                <p className="text-center text-[11px] font-medium text-[#F7F4EC]/55 tabular-nums">
+                  {isAr
+                    ? `النداءات المتبقية: ${waiterCallsRemaining} / ${waiterMaxCalls}`
+                    : `Calls remaining: ${waiterCallsRemaining} / ${waiterMaxCalls}`}
+                </p>
+              </form>
             </motion.div>
           </div>
         )}

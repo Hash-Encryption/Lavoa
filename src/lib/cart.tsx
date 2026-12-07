@@ -9,6 +9,7 @@ import {
 } from "react";
 import {
   callFoodusWaiter,
+  cancelFoodusServiceCall,
   clearStoredSession,
   fetchFoodusSession,
   FoodusApiError,
@@ -18,6 +19,7 @@ import {
   submitFoodusOrder,
   type FoodusOrderItemInput,
   type FoodusProduct,
+  type FoodusServiceCallType,
   type FoodusSessionResponse,
   type FoodusTable,
   type StoredTableSession,
@@ -37,6 +39,11 @@ export type CartItem = {
 export type SessionNotice = "confirmed" | "expired" | null;
 export type WaiterCallStatus = "idle" | "sent" | "duplicate" | "limit" | "error";
 
+export type ActiveServiceCall = {
+  callType: FoodusServiceCallType;
+  status: "active" | "acknowledged";
+};
+
 export const MAX_WAITER_CALLS = 7;
 
 type CartContextType = {
@@ -55,6 +62,8 @@ type CartContextType = {
   sessionNotice: SessionNotice;
   confirmedTableNumber: string | null;
   callingWaiter: boolean;
+  cancellingWaiter: boolean;
+  activeServiceCall: ActiveServiceCall | null;
   waiterCallCount: number;
   waiterCallsRemaining: number;
   waiterMaxCalls: number;
@@ -78,7 +87,12 @@ type CartContextType = {
   getItemQty: (productId: string) => number;
   refreshSession: (tokenOverride?: string, silent?: boolean) => Promise<void>;
   submitOrder: (selectedTable?: string) => Promise<boolean>;
-  callWaiterForTable: (selectedTable?: string, note?: string) => Promise<boolean>;
+  callWaiterForTable: (
+    selectedTable?: string,
+    note?: string,
+    callType?: FoodusServiceCallType
+  ) => Promise<boolean>;
+  cancelWaiterCall: () => Promise<boolean>;
 };
 
 const CartContext = createContext<CartContextType | null>(null);
@@ -105,6 +119,8 @@ export function CartProvider({ children }: { children: ReactNode }) {
   const [sessionNotice, setSessionNotice] = useState<SessionNotice>(null);
   const [confirmedTableNumber, setConfirmedTableNumber] = useState<string | null>(null);
   const [callingWaiter, setCallingWaiter] = useState(false);
+  const [cancellingWaiter, setCancellingWaiter] = useState(false);
+  const [activeServiceCall, setActiveServiceCall] = useState<ActiveServiceCall | null>(null);
   const [waiterCallCount, setWaiterCallCount] = useState(0);
   const [waiterCallsRemaining, setWaiterCallsRemaining] = useState(MAX_WAITER_CALLS);
   const [waiterMaxCalls, setWaiterMaxCalls] = useState(MAX_WAITER_CALLS);
@@ -125,6 +141,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
     setLiveSession(null);
     setTableNumber("");
     setConfirmedTableNumber(null);
+    setActiveServiceCall(null);
     setWaiterCallCount(0);
     setWaiterCallsRemaining(MAX_WAITER_CALLS);
     setWaiterMaxCalls(MAX_WAITER_CALLS);
@@ -176,6 +193,11 @@ export function CartProvider({ children }: { children: ReactNode }) {
       if (storedSession) {
         setSession(storedSession);
         setTableNumber(storedSession.tableNumber);
+      } else if (typeof window !== "undefined") {
+        const urlTable = new URLSearchParams(window.location.search).get("table")?.trim();
+        if (urlTable) {
+          setTableNumber(urlTable);
+        }
       }
       const savedCalls = localStorage.getItem(WAITER_CALLS_KEY);
       if (savedCalls) {
@@ -401,7 +423,11 @@ export function CartProvider({ children }: { children: ReactNode }) {
   );
 
   const callWaiterForTable = useCallback(
-    async (selectedTable?: string): Promise<boolean> => {
+    async (
+      selectedTable?: string,
+      note?: string,
+      callType: FoodusServiceCallType = "call_waiter"
+    ): Promise<boolean> => {
       if (callingWaiter) return false;
 
       if (waiterCallsRemaining <= 0) {
@@ -423,6 +449,8 @@ export function CartProvider({ children }: { children: ReactNode }) {
         const res = await callFoodusWaiter({
           tableNumber: resolvedTable,
           sessionToken: session?.sessionToken,
+          callType,
+          note,
         });
 
         if (res.sessionToken) {
@@ -450,6 +478,10 @@ export function CartProvider({ children }: { children: ReactNode }) {
         setWaiterCallCount(nextCount);
         setWaiterCallsRemaining(remaining);
         setWaiterTableNumber(res.tableNumber || resolvedTable);
+        setActiveServiceCall({
+          callType: res.callType || callType,
+          status: res.acknowledged || res.status === "acknowledged" ? "acknowledged" : "active",
+        });
         setWaiterStatus("sent");
         return true;
       } catch (err) {
@@ -464,6 +496,9 @@ export function CartProvider({ children }: { children: ReactNode }) {
           }
           if (err.status === 410 || err.code === "SESSION_CLOSED_OR_EXPIRED") {
             handleSessionExpired();
+            setWaiterError(err.message || "Session closed or expired. Please enter your table number.");
+            setWaiterErrorAr(err.errorAr || "انتهت الجلسة. يرجى إدخال رقم الطاولة من جديد.");
+            setWaiterStatus("error");
             return false;
           }
           setWaiterError(err.message);
@@ -479,6 +514,47 @@ export function CartProvider({ children }: { children: ReactNode }) {
     },
     [callingWaiter, waiterCallsRemaining, waiterCallCount, waiterMaxCalls, session, tableNumber, handleSessionExpired]
   );
+
+  const cancelWaiterCall = useCallback(async (): Promise<boolean> => {
+    if (cancellingWaiter) return false;
+    setCancellingWaiter(true);
+    setWaiterError(null);
+    setWaiterErrorAr(null);
+
+    try {
+      const res = await cancelFoodusServiceCall({
+        sessionToken: session?.sessionToken,
+        tableNumber: session?.tableNumber || waiterTableNumber || tableNumber,
+      });
+      setActiveServiceCall(null);
+      setWaiterStatus("idle");
+      if (typeof res.callsRemaining === "number") {
+        const max = res.maxCalls ?? waiterMaxCalls;
+        setWaiterMaxCalls(max);
+        setWaiterCallsRemaining(res.callsRemaining);
+        setWaiterCallCount(Math.max(0, max - res.callsRemaining));
+      }
+      return true;
+    } catch (err) {
+      if (err instanceof FoodusApiError) {
+        if (err.status === 410 || err.code === "SESSION_CLOSED_OR_EXPIRED") {
+          handleSessionExpired();
+          setWaiterError(err.message || "Session closed or expired.");
+          setWaiterErrorAr(err.errorAr || "انتهت الجلسة.");
+          setWaiterStatus("error");
+          return false;
+        }
+        setWaiterError(err.message);
+        setWaiterErrorAr(err.errorAr || null);
+      } else {
+        setWaiterError("Failed to cancel service call");
+      }
+      setWaiterStatus("error");
+      return false;
+    } finally {
+      setCancellingWaiter(false);
+    }
+  }, [cancellingWaiter, session, waiterTableNumber, tableNumber, waiterMaxCalls, handleSessionExpired]);
 
   const { itemCount, totalHalalas } = useMemo(() => {
     let count = 0;
@@ -508,6 +584,8 @@ export function CartProvider({ children }: { children: ReactNode }) {
         sessionNotice,
         confirmedTableNumber,
         callingWaiter,
+        cancellingWaiter,
+        activeServiceCall,
         waiterCallCount,
         waiterCallsRemaining,
         waiterMaxCalls,
@@ -532,6 +610,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
         refreshSession,
         submitOrder,
         callWaiterForTable,
+        cancelWaiterCall,
       }}
     >
       {children}
